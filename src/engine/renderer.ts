@@ -1,7 +1,8 @@
-import { keyAt, layoutKeyboard, type KeyboardLayout } from '../core/keyboard';
-import { noteName, type NameStyle } from '../core/music';
+import { keyAt, layoutSpan, spanOf, type KeyboardLayout, type KeySpan } from '../core/keyboard';
+import { A0, C8, noteName, type NameStyle } from '../core/music';
 import type { Note, Part, Song } from '../core/types';
 import { measureLabel } from '../core/types';
+import { darken } from './color';
 import type { KeyColor, Session } from './session';
 
 export interface RenderOptions {
@@ -22,6 +23,10 @@ interface Palette {
   rh: string;
   lh: string;
   bgNote: string;
+  /** Ноты на чёрных клавишах (диезы и бемоли): тот же цвет руки, только темнее. */
+  rhDark: string;
+  lhDark: string;
+  bgNoteDark: string;
   wrong: string;
   neutral: string;
   white: string;
@@ -32,19 +37,31 @@ interface Palette {
   noteText: string;
 }
 
+/** За сколько клавиатура плавно меняет масштаб. */
+const ZOOM_MS = 260;
 const FONT = '"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif';
+/** Насколько темнее нота на чёрной клавише. */
+const BLACK_SHADE = 0.58;
+/** Подписи на тёмной ноте светлые в любой теме. */
+const TEXT_ON_DARK = 'rgba(255, 255, 255, 0.95)';
 
 function readPalette(): Palette {
   const cs = getComputedStyle(document.documentElement);
   const v = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
+  const rh = v('--rh', '#5b9dff');
+  const lh = v('--lh', '#f0a640');
+  const bgNote = v('--bg-note', '#6c7380');
   return {
     bg: v('--canvas-bg', '#0c0d10'),
     grid: v('--canvas-grid', 'rgba(255,255,255,0.07)'),
     text: v('--text', '#e9ebef'),
     dim: v('--text-dim', '#8b919c'),
-    rh: v('--rh', '#5b9dff'),
-    lh: v('--lh', '#f0a640'),
-    bgNote: v('--bg-note', '#6c7380'),
+    rh,
+    lh,
+    bgNote,
+    rhDark: darken(rh, BLACK_SHADE),
+    lhDark: darken(lh, BLACK_SHADE),
+    bgNoteDark: darken(bgNote, BLACK_SHADE),
     wrong: v('--wrong', '#ef5350'),
     neutral: v('--neutral-key', '#9aa4b5'),
     white: v('--key-white', '#e8e9ec'),
@@ -93,7 +110,11 @@ export class Renderer {
   private h = 0;
   private dpr = 1;
   private range: [number, number] = [48, 84];
-  private layout: KeyboardLayout = layoutKeyboard(48, 84, 100);
+  private span: KeySpan = spanOf(48, 84);
+  private layout: KeyboardLayout = layoutSpan(this.span, 48, 84, 100);
+  /** Клавиатура едет от прежнего масштаба к новому: на телефоне он меняется от шага к шагу. */
+  private zoom: { from: KeySpan; keys: [number, number]; wall: number } | null = null;
+  private drawn = false;
   private pal: Palette = readPalette();
   private raf = 0;
   private keyH = 120;
@@ -131,22 +152,42 @@ export class Renderer {
   }
 
   resize(cssW: number, cssH: number) {
-    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    // На маленьком экране рисуем в полную чёткость, на большом это лишняя работа.
+    this.dpr = Math.min(cssW * cssH < 600_000 ? 3 : 2, window.devicePixelRatio || 1);
     this.w = cssW;
     this.h = cssH;
     this.canvas.width = Math.round(cssW * this.dpr);
     this.canvas.height = Math.round(cssH * this.dpr);
+    this.zoom = null;
     this.relayout();
   }
 
   setRange(lo: number, hi: number) {
-    if (this.range[0] === lo && this.range[1] === hi) return;
+    const [lo0, hi0] = this.range;
+    if (lo0 === lo && hi0 === hi) return;
     this.range = [lo, hi];
-    this.relayout();
+    if (this.drawn) this.zoom = { from: this.span, keys: [Math.min(lo0, lo), Math.max(hi0, hi)], wall: performance.now() };
+    else this.relayout();
   }
 
-  private relayout() {
-    this.layout = layoutKeyboard(this.range[0], this.range[1], this.w);
+  private stepZoom(wall: number) {
+    if (!this.zoom) return;
+    const { from, keys } = this.zoom;
+    const p = (wall - this.zoom.wall) / ZOOM_MS;
+    if (p >= 1) {
+      this.zoom = null;
+      this.relayout();
+      return;
+    }
+    const k = 1 - Math.pow(1 - Math.max(0, p), 3);
+    const to = spanOf(this.range[0], this.range[1]);
+    this.relayout({ start: from.start + (to.start - from.start) * k, count: from.count + (to.count - from.count) * k }, keys);
+  }
+
+  private relayout(span = spanOf(this.range[0], this.range[1]), keys = this.range) {
+    this.span = span;
+    // По клавише сверх диапазона: чёрная на самом краю видна наполовину, как у настоящей клавиатуры.
+    this.layout = layoutSpan(span, Math.max(A0, keys[0] - 1), Math.min(C8, keys[1] + 1), this.w);
     this.keyH = Math.round(Math.max(72, Math.min(this.layout.whiteW * 4.8, this.h * 0.3)));
     this.hitY = this.h - this.keyH;
   }
@@ -158,7 +199,7 @@ export class Renderer {
 
   private displayTime(wall: number) {
     const clock = this.session.clock;
-    const target = clock.now(wall);
+    const target = this.session.viewTime(wall);
     if (clock.jumps !== this.lastJumps) {
       const first = this.lastJumps < 0;
       this.lastJumps = clock.jumps;
@@ -178,6 +219,8 @@ export class Renderer {
   private draw(wall: number) {
     const { ctx, pal, w, h } = this;
     if (!w || !h) return;
+    this.drawn = true;
+    this.stepZoom(wall);
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.fillStyle = pal.bg;
     ctx.fillRect(0, 0, w, h);
@@ -309,21 +352,31 @@ export class Renderer {
       const x = k.x + inset;
       const nw = k.w - inset * 2;
       const color = n.part === 'R' ? pal.rh : n.part === 'L' ? pal.lh : pal.bgNote;
+      const black = k.black;
+      const fill = black ? (n.part === 'R' ? pal.rhDark : n.part === 'L' ? pal.lhDark : pal.bgNoteDark) : color;
       let alpha = 1;
       if (inPass && !listen && !s.isUser(n.part)) alpha = 0.32;
       const v = s.verdict(n.id);
       if (v === 'missed') alpha = Math.min(alpha, 0.28);
       if (outside) alpha *= 0.3;
+      const radius = Math.min(6, nw / 3);
       ctx.globalAlpha = alpha;
-      ctx.fillStyle = color;
-      roundRect(ctx, x, y1, nw, hh, Math.min(6, nw / 3));
+      ctx.fillStyle = fill;
+      roundRect(ctx, x, y1, nw, hh, radius);
       ctx.fill();
       if (v && v !== 'missed' && alpha > 0.5) {
         ctx.globalAlpha = 0.28;
         ctx.fillStyle = '#ffffff';
         ctx.fill();
       }
-      if (alpha < 0.5) {
+      if (black && hh > 3) {
+        // Яркая рамка цвета руки: тёмную ноту сразу видно как диез или бемоль, а руку узнаёшь по цвету.
+        ctx.globalAlpha = alpha < 0.5 ? Math.min(1, alpha * 1.8) : alpha;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.5;
+        roundRect(ctx, x + 0.75, y1 + 0.75, nw - 1.5, hh - 1.5, radius - 0.75);
+        ctx.stroke();
+      } else if (alpha < 0.5) {
         ctx.globalAlpha = Math.min(1, alpha * 1.8);
         ctx.strokeStyle = color;
         ctx.lineWidth = 1;
@@ -333,17 +386,17 @@ export class Renderer {
       let labelY = y0 - 10;
       if (opts.fingers && n.finger && hh > 20 && nw >= 12) {
         const r = Math.min(Math.max(8, nw * 0.2), 15, nw / 2 - 1, hh / 2 - 2);
-        ctx.fillStyle = pal.noteText;
+        ctx.fillStyle = black ? TEXT_ON_DARK : pal.noteText;
         ctx.beginPath();
         ctx.arc(x + nw / 2, y0 - r - 3, r, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = color;
+        ctx.fillStyle = fill;
         ctx.font = `700 ${Math.round(r * 1.25)}px ${FONT}`;
         ctx.fillText(String(n.finger), x + nw / 2, y0 - r - 2.5);
         labelY = y0 - 2 * r - 14;
       }
       if (opts.names !== 'off' && nw >= 15 && y0 - y1 > (labelY === y0 - 10 ? 18 : 40)) {
-        ctx.fillStyle = pal.noteText;
+        ctx.fillStyle = black ? TEXT_ON_DARK : pal.noteText;
         const label = noteName(n.midi, opts.names, n.flat);
         const size = Math.max(9, Math.min(20, nw * 0.3, nw * 0.42 - (label.length > 2 ? 2 : 0)));
         ctx.font = `700 ${size}px ${FONT}`;

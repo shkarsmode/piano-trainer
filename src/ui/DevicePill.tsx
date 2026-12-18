@@ -24,9 +24,9 @@ export function DevicePill() {
   const midi = useStore(app.midi.state);
   const { text, dot } = deviceSummary(midi.status, midi.deviceName);
   return (
-    <button className="device-pill" onClick={() => app.openPanel('device')} title="Пианино и звук">
+    <button className="device-pill" onClick={() => app.openPanel('device')} title={`Пианино и звук: ${text}`}>
       <span className={`dot ${dot}`} />
-      {text}
+      <span>{text}</span>
     </button>
   );
 }

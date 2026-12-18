@@ -166,9 +166,9 @@ export function Library() {
         </div>
         <TodayLine />
         <div className="top-actions">
-          <button className="btn" onClick={() => fileRef.current?.click()}>
+          <button className="btn" onClick={() => fileRef.current?.click()} title="Загрузить MIDI-файл">
             <Icon name="upload" size={16} />
-            Загрузить MIDI
+            <span className="text">Загрузить MIDI</span>
           </button>
           <input ref={fileRef} type="file" accept=".mid,.midi,.kar,audio/midi,audio/x-midi" hidden onChange={(e) => (onFiles(e.target.files), (e.target.value = ''))} />
           <DevicePill />

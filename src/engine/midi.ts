@@ -28,6 +28,9 @@ const SOFT_SYNTH_RE = /wavetable|microsoft gs|loopmidi|virtual/i;
 
 const info = (p: MIDIPort): MidiPortInfo => ({ id: p.id, name: p.name ?? 'MIDI' });
 
+/** iPhone и iPad (iPad представляется как Mac, но с сенсорным экраном). Там Web MIDI нет ни в одном браузере. */
+const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
+
 export class MidiManager {
   readonly state = new Store<MidiState>({
     status: 'init',
@@ -64,7 +67,12 @@ export class MidiManager {
 
   async init() {
     if (!('requestMIDIAccess' in navigator)) {
-      this.state.set({ status: 'unsupported', error: 'Этот браузер не поддерживает Web MIDI. Откройте приложение в Chrome или Edge.' });
+      this.state.set({
+        status: 'unsupported',
+        error: isIos()
+          ? 'На iPhone и iPad браузеры не видят пианино. Здесь можно слушать, смотреть ноты и играть пальцами по экрану. Чтобы приложение слышало пианино, откройте сайт в Chrome на компьютере или на Android.'
+          : 'Этот браузер не поддерживает Web MIDI. Откройте приложение в Chrome или Edge.',
+      });
       return;
     }
     this.state.set({ status: 'init', error: '' });

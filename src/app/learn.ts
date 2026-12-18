@@ -1,8 +1,9 @@
 import type { PassStats } from '../core/scoring';
 import { measureLabel } from '../core/types';
 import { Store } from '../engine/store';
-import type { App } from './app';
+import type { App, Focus } from './app';
 import { formatPct, passLine, plural } from './format';
+import { learnedOriginal, repeatRows } from './repeatText';
 import {
   buildPlan,
   evaluatePass,
@@ -69,6 +70,12 @@ export class LearnController {
 
   private get song() {
     return this.app.session.song!;
+  }
+
+  focus(): Focus | null {
+    const u = this.unit();
+    if (!u) return null;
+    return { from: u.from, to: u.to, hands: this.state.get().warm ? u.hands : stepPlay(u, this.currentStep(u)).hands };
   }
 
   private units() {
@@ -235,11 +242,30 @@ export class LearnController {
     const p = this.progressOf(u);
     const step = this.currentStep(u);
     const learned = p.learned && u.kind !== 'hard';
+    const rep = u.kind === 'chunk' ? this.app.repeatsOf(u.chunk) : null;
+    const ctx = this.app.repeatContext();
+    const last = u.steps.length - 1;
+    // Точно такое же место уже выучено: шаги с ожиданием можно пропустить.
+    const known = !!rep && !learned && p.step < last && this.app.settings.get().repeats && !!learnedOriginal(rep, ctx);
+    const st = this.state.get();
+    const more = learned && !st.hard && st.index < st.plan.length - 1;
     this.app.showOverlay({
       title: this.unitTitle(u),
       subtitle: `${this.measuresText(u)} · ${learned ? 'выучено' : `шаг ${p.step + 1} из ${u.steps.length}: ${stepLabel(u, step).toLowerCase()}`}`,
-      detail: learned ? 'Можно повторить или перейти дальше стрелкой →' : this.stepHint(u, step, p),
-      hint: 'space',
+      repeats: rep ? repeatRows(rep, ctx) : undefined,
+      detail: learned ? undefined : this.stepHint(u, step, p),
+      hint: known || more ? undefined : 'space',
+      actions: known
+        ? [
+            { label: 'Начать', key: 'Пробел', primary: true, run: () => this.play() },
+            { label: 'Сразу в темпе', run: () => this.setStep(last) },
+          ]
+        : more
+          ? [
+              { label: 'Повторить', key: 'Пробел', primary: true, run: () => this.play() },
+              { label: 'Дальше', key: '→', run: () => this.chunk(1) },
+            ]
+          : undefined,
     });
   }
 
@@ -299,7 +325,7 @@ export class LearnController {
     if (session.running) {
       this.stopTimers();
       session.pause();
-      this.app.showOverlay({ title: 'Пауза', hint: 'space' });
+      this.app.showPause();
       return;
     }
     if (session.state === 'paused') {
@@ -309,7 +335,7 @@ export class LearnController {
     }
     if (this.pending) {
       this.stopTimers();
-      this.app.showOverlay({ title: 'Пауза', subtitle: this.unit() ? this.unitTitle(this.unit()!) : undefined, hint: 'space' });
+      this.app.showPause(this.unit() ? this.unitTitle(this.unit()!) : undefined);
       return;
     }
     const primary = this.app.ui.get().overlay?.actions?.find((a) => a.primary);
@@ -322,6 +348,7 @@ export class LearnController {
   }
 
   chunk(delta: number) {
+    if (delta < 0 && this.backToStart()) return;
     const st = this.state.get();
     if (st.warm) {
       if (delta > 0) this.endWarmup();
@@ -338,6 +365,21 @@ export class LearnController {
       return;
     }
     this.goTo(target);
+  }
+
+  /** «Назад» как в плеере: из середины куска сначала на его начало, и только из самого начала на предыдущий кусок. */
+  private backToStart(): boolean {
+    const u = this.unit();
+    if (!u || this.app.atStartOf(u.from)) return false;
+    const s = this.app.session;
+    if (s.running || s.state === 'paused') this.play();
+    else {
+      this.stopTimers();
+      s.stop();
+      this.seek();
+      this.showIntro();
+    }
+    return true;
   }
 
   goTo(index: number) {
@@ -428,7 +470,7 @@ export class LearnController {
     this.refreshHard();
     if (stats && stats.hit + stats.wrong === 0) {
       this.app.session.seek(this.song.measures[u.from]);
-      this.app.showOverlay({ title: 'Пауза', detail: 'Не было ни одного нажатия, повтор остановлен.', hint: 'space' });
+      this.app.showPause('не было ни одного нажатия');
       return;
     }
     if (st.warm) {

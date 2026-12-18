@@ -9,6 +9,12 @@ const toneName = (midi: number) => NAMES[midi % 12] + (Math.floor(midi / 12) - 1
 
 const toDb = (v: number) => (v <= 0.001 ? -80 : 20 * Math.log10(v));
 
+/** iPhone с выключенным звонком глушит звук страницы, если не сказать, что это музыка. В других браузерах этого поля нет. */
+function playWhenMuted() {
+  const session = (navigator as { audioSession?: { type: string } }).audioSession;
+  if (session) session.type = 'playback';
+}
+
 export type SoundStatus = 'idle' | 'loading' | 'ready' | 'fallback' | 'error';
 
 export class AudioEngine {
@@ -36,6 +42,7 @@ export class AudioEngine {
     this.loading = (async () => {
       try {
         const Tone = await import('tone');
+        playWhenMuted();
         this.ctx = new AudioContext({ latencyHint: 'interactive' });
         Tone.setContext(new Tone.Context({ context: this.ctx, lookAhead: 0 }));
         this.pianoVol = new Tone.Volume(toDb(this.volume) - 4).toDestination();
@@ -71,17 +78,24 @@ export class AudioEngine {
     return this.loading;
   }
 
+  /** Зовём на каждое касание. iPhone включает звук только в сам момент касания, поэтому не ждём, пока догрузится рояль. */
   async unlock() {
-    await this.load().catch(() => undefined);
-    if (!this.ctx) return;
-    if (this.ctx.state !== 'running') {
+    void this.resume();
+    await this.load();
+    await this.resume();
+  }
+
+  private async resume() {
+    const ctx = this.ctx;
+    if (!ctx) return;
+    if (ctx.state !== 'running') {
       try {
-        await this.ctx.resume();
+        await ctx.resume();
       } catch {
         return;
       }
     }
-    this.status.set({ unlocked: this.ctx.state === 'running' });
+    this.status.set({ unlocked: ctx.state === 'running' });
   }
 
   get ready() {

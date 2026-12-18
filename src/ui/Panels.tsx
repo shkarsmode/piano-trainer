@@ -10,11 +10,14 @@ import { useStore } from '../engine/store';
 import { Drawer, Modal, Row, Seg, Slider, Switch } from './controls';
 import { deviceSummary } from './DevicePill';
 import { ImportDialog } from './ImportDialog';
+import { PhoneMenu } from './PhoneMenu';
 
 const close = () => app.ui.set({ panel: null });
 
 function MenuPanel() {
   const ui = useStore(app.ui);
+  const { compact } = useStore(app.screen);
+  if (compact && ui.screen === 'player') return <PhoneMenu onClose={close} />;
   return (
     <Modal onClose={close} className="menu">
       <div className="menu-list">
@@ -170,6 +173,7 @@ function DevicePanel() {
 function SettingsPanel() {
   const s = useStore(app.settings);
   const midi = useStore(app.midi.state);
+  const { compact } = useStore(app.screen);
   const set = app.updateSettings.bind(app);
   return (
     <Drawer title="Настройки" onClose={close}>
@@ -206,14 +210,22 @@ function SettingsPanel() {
           <Seg
             value={s.fullKeyboard ? 1 : 0}
             options={[
-              [0, 'Диапазон песни'],
+              [0, compact ? 'Только нужные' : 'Диапазон песни'],
               [1, 'Все 88 клавиш'],
             ]}
             onChange={(v) => set({ fullKeyboard: v === 1 })}
           />
         </Row>
         <Row name="Видно вперёд" hint="Сколько секунд нот над клавиатурой">
-          <Slider label="Видно вперёд" value={s.lookahead} min={1.5} max={6} step={0.5} format={(v) => `${v} с`} onChange={(v) => set({ lookahead: v })} />
+          <Slider
+            label="Видно вперёд"
+            value={compact ? s.lookaheadPhone : s.lookahead}
+            min={1}
+            max={6}
+            step={0.5}
+            format={(v) => `${v} с`}
+            onChange={(v) => set(compact ? { lookaheadPhone: v } : { lookahead: v })}
+          />
         </Row>
       </div>
 
@@ -270,6 +282,9 @@ function SettingsPanel() {
             ]}
             onChange={(v) => set({ strictness: v })}
           />
+        </Row>
+        <Row name="Повторы в песне" hint="Показывать, где кусок уже был и где ещё будет, отдельно по рукам">
+          <Switch label="Повторы в песне" on={s.repeats} onChange={(v) => set({ repeats: v })} />
         </Row>
       </div>
 

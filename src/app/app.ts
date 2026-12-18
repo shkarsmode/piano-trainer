@@ -3,8 +3,9 @@ import { bestBase, computerKeyMidi, DEFAULT_BASE, keyCode } from '../core/comput
 import { fitRange } from '../core/keyboard';
 import type { buildSong, MidiAnalysis } from '../core/midiImport';
 import { pitchLabel } from '../core/music';
+import { findRepeats, type ChunkRepeats } from '../core/repeats';
 import { WINDOWS, type PassStats } from '../core/scoring';
-import type { Hand, Song } from '../core/types';
+import type { Hand, Note, Song } from '../core/types';
 import { dbAll, dbDelete, dbGet, dbPut } from '../data/db';
 import { builtinSongs } from '../data/songs';
 import { AudioEngine } from '../engine/audio';
@@ -18,7 +19,10 @@ import { FreeController } from './free';
 import { LearnController } from './learn';
 import { updateMeasureStats } from './learnPlan';
 import { dayKey, loadAllProgress, loadDays, loadProgress, saveDay, saveProgress, type SongProgress } from './progress';
+import type { RepeatContext, RepeatRow } from './repeatText';
+import { watchScreen } from './screen';
 import { DEFAULT_SETTINGS, type Settings } from './settings';
+import { keepScreenOn } from './wakeLock';
 
 export type Screen = 'library' | 'player';
 export type PlayerMode = 'learn' | 'free';
@@ -34,12 +38,16 @@ export interface OverlayAction {
 export interface Overlay {
   title: string;
   subtitle?: string;
+  /** Было ли это в песне раньше и будет ли ещё. */
+  repeats?: RepeatRow[];
   detail?: string;
   hint?: string;
   tone?: 'info' | 'good' | 'warn';
   stats?: PassStats | null;
   range?: [number, number];
   compact?: boolean;
+  /** Маленькая плашка сверху вместо карточки, ноты под ней видно: пауза или «готово к старту». */
+  pill?: 'pause' | 'start';
   actions?: OverlayAction[];
 }
 
@@ -56,9 +64,19 @@ export interface ViewState {
   range: [number, number];
   keysBase: number;
   boundaries: number[];
+  /** Повторы для каждого куска, в том же порядке, что и boundaries. */
+  repeats: ChunkRepeats[];
+}
+
+/** Что сейчас играем: такты и руки. */
+export interface Focus {
+  from: number;
+  to: number;
+  hands: HandSel;
 }
 
 interface Controller {
+  focus(): Focus | null;
   toggle(): void;
   restart(): void;
   chunk(delta: number): void;
@@ -70,6 +88,7 @@ interface Controller {
 
 export class App {
   readonly settings = new Store<Settings>(DEFAULT_SETTINGS);
+  readonly screen = watchScreen();
   readonly ui = new Store<UiState>({
     screen: 'library',
     songId: null,
@@ -78,7 +97,7 @@ export class App {
     overlay: null,
     toast: null,
   });
-  readonly view = new Store<ViewState>({ range: [48, 84], keysBase: DEFAULT_BASE, boundaries: [0] });
+  readonly view = new Store<ViewState>({ range: [48, 84], keysBase: DEFAULT_BASE, boundaries: [0], repeats: [] });
   readonly library = new Store<{ songs: Song[]; ready: boolean }>({ songs: [], ready: false });
   readonly heat = new Store<{ measures: Record<number, number> | null }>({ measures: null });
   readonly progress = new Store<{ data: SongProgress | null }>({ data: null });
@@ -123,6 +142,15 @@ export class App {
     this.free = new FreeController(this);
     this.learn = new LearnController(this);
     this.calibration = new Calibration(() => this.clickOut());
+    keepScreenOn(this.session);
+    // На телефоне клавиши подстраиваются под то, что сейчас играем.
+    const follow = () => {
+      if (this.screen.get().compact) this.refreshView();
+    };
+    this.learn.state.subscribe(follow);
+    this.free.state.subscribe(follow);
+    this.progress.subscribe(follow);
+    this.screen.subscribe(() => this.refreshView());
   }
 
   clickOut(): ClickOut {
@@ -236,6 +264,7 @@ export class App {
       this.free.reset();
       this.showFreeIntro();
     }
+    this.refreshView();
   }
 
   closeSong() {
@@ -272,7 +301,8 @@ export class App {
     const total = song.measures.length - 1;
     const custom = this.progress.get().data?.boundaries;
     const valid = custom && custom.length > 0 && custom.every((m) => Number.isInteger(m) && m >= 0 && m < total);
-    this.view.set({ boundaries: valid ? normalize(custom, total) : autoChunks(song, this.settings.get().chunkSize) });
+    const boundaries = valid ? normalize(custom, total) : autoChunks(song, this.settings.get().chunkSize);
+    this.view.set({ boundaries, repeats: findRepeats(song, boundaries) });
   }
 
   setBoundaries(boundaries: number[] | null) {
@@ -288,14 +318,27 @@ export class App {
     }
   }
 
+  /** Какие клавиши на экране. На телефоне только нужные сейчас: чем их меньше, тем они крупнее. */
   refreshView() {
     const song = this.session.song;
     if (!song) return;
     const s = this.settings.get();
-    const midis = song.notes.map((n) => n.midi);
-    const range: [number, number] = s.fullKeyboard ? [21, 108] : fitRange(Math.min(...midis), Math.max(...midis));
+    const { compact, portrait } = this.screen.get();
+    const midis = (compact ? this.focusNotes(song) : song.notes).map((n) => n.midi);
+    const next: [number, number] = s.fullKeyboard ? [21, 108] : fitRange(Math.min(...midis), Math.max(...midis), compact && portrait ? 10 : 15, compact);
+    const cur = this.view.get().range;
+    const range = cur[0] === next[0] && cur[1] === next[1] ? cur : next;
     const userMidis = song.notes.filter((n) => n.part !== 'bg').map((n) => n.midi);
     this.view.set({ range, keysBase: s.keysBase ?? bestBase(userMidis) });
+  }
+
+  private focusNotes(song: Song): Note[] {
+    const f = this.ctrl().focus();
+    if (!f) return song.notes;
+    const t0 = song.measures[f.from] - 1e-6;
+    const t1 = song.measures[f.to] - 1e-6;
+    const mine = song.notes.filter((n) => n.time >= t0 && n.time < t1 && (f.hands === 'both' ? n.part !== 'bg' : n.part === f.hands));
+    return mine.length ? mine : song.notes;
   }
 
   chunkCount() {
@@ -310,6 +353,17 @@ export class App {
 
   chunkIndexAt(measure: number) {
     return chunkIndexAt(this.view.get().boundaries, measure);
+  }
+
+  repeatsOf(chunk: number): ChunkRepeats | null {
+    return this.view.get().repeats[chunk] ?? null;
+  }
+
+  repeatContext(): RepeatContext {
+    const song = this.session.song!;
+    const ranges = chunkRanges(this.view.get().boundaries, song.measures.length - 1);
+    const units = this.progress.get().data?.units ?? {};
+    return { song, ranges, learned: (i) => !!units[`chunk:${ranges[i][0]}-${ranges[i][1]}`]?.learned };
   }
 
   availableHands(): HandSel[] {
@@ -373,6 +427,18 @@ export class App {
 
   showOverlay(o: Overlay | null) {
     this.ui.set({ overlay: o });
+  }
+
+  /** Пауза не закрывает ноты: только плашка сверху, по ней можно нажать, чтобы продолжить. */
+  showPause(note?: string) {
+    this.showOverlay({ title: 'Пауза', subtitle: note, pill: 'pause' });
+  }
+
+  /** Стоим в самом начале такта measure, с запасом в полдоли. Тогда «назад» ведёт на предыдущий кусок, а не на начало этого. */
+  atStartOf(measure: number): boolean {
+    const s = this.session;
+    const start = s.song!.measures[measure];
+    return s.position() <= start + 0.5 * s.countInfo(start).beat;
   }
 
   hideOverlay() {

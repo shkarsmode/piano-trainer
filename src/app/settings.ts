@@ -9,12 +9,16 @@ export interface Settings {
   pedal: boolean;
   fullKeyboard: boolean;
   lookahead: number;
+  /** То же для телефона: там ноты ниже ростом, и вперёд видно меньше, зато они крупные. */
+  lookaheadPhone: number;
   chunkSize: ChunkSize;
   passes: number;
   threshold: number;
   startTempo: number;
   tempoStep: number;
   strictness: Strictness;
+  /** Подсказки: где кусок уже был и где ещё будет. */
+  repeats: boolean;
   otherHand: 'computer' | 'mute';
   metronome: boolean;
   countIn: boolean;
@@ -36,12 +40,14 @@ export const DEFAULT_SETTINGS: Settings = {
   pedal: true,
   fullKeyboard: false,
   lookahead: 3,
+  lookaheadPhone: 2,
   chunkSize: 0,
   passes: 3,
   threshold: 0.9,
   startTempo: 0.7,
   tempoStep: 0.1,
   strictness: 'normal',
+  repeats: true,
   otherHand: 'computer',
   metronome: false,
   countIn: true,

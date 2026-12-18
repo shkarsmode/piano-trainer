@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { app } from '../app/app';
+import { HAND_NAME, repeatMarks, type RepeatMark } from '../app/repeatText';
 import { chunkRanges } from '../core/chunks';
 import { measureAt, measureLabel } from '../core/types';
 import { useStore } from '../engine/store';
@@ -19,6 +20,7 @@ export function ProgressBar({ segments, onSeek, onSelect, selection }: {
   const song = app.session.song!;
   const view = useStore(app.view);
   const heat = useStore(app.heat);
+  const { repeats } = useStore(app.settings);
   const barRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<[number, number] | null>(null);
@@ -30,7 +32,7 @@ export function ProgressBar({ segments, onSeek, onSelect, selection }: {
   useEffect(() => {
     let raf = 0;
     const loop = () => {
-      const t = app.session.clock.now(performance.now());
+      const t = app.session.viewTime(performance.now());
       if (headRef.current) headRef.current.style.left = `${Math.max(0, Math.min(100, ((t - t0) / span) * 100))}%`;
       raf = requestAnimationFrame(loop);
     };
@@ -45,6 +47,10 @@ export function ProgressBar({ segments, onSeek, onSelect, selection }: {
   };
 
   const ranges = chunkRanges(view.boundaries, total);
+  // Повторы показываем для одного открытого куска, у склейки и всей песни их нет.
+  const open = segments?.filter((s) => s.current).length === 1 ? segments.findIndex((s) => s.current) : -1;
+  const marks = useMemo(() => (repeats && open >= 0 ? repeatMarks(view.repeats[open] ?? null) : []), [repeats, open, view.repeats]);
+  const own = open >= 0 ? (['R', 'L'] as const).filter((h) => marks.some((m) => m.hand === h)).map((hand): RepeatMark => ({ from: ranges[open][0], to: ranges[open][1], hand, exact: true })) : [];
   const sel = drag ? ([Math.min(drag[0], drag[1]), Math.max(drag[0], drag[1]) + 1] as [number, number]) : selection;
   const heatCells = heat.measures
     ? Object.entries(heat.measures)
@@ -53,7 +59,7 @@ export function ProgressBar({ segments, onSeek, onSelect, selection }: {
     : [];
 
   return (
-    <div className="progress" title="Клик: перейти к такту. Протянуть: выбрать петлю">
+    <div className={`progress ${repeats ? 'lanes' : ''}`} title="Клик: перейти к такту. Протянуть: выбрать петлю">
       <div
         className="progress-bar"
         ref={barRef}
@@ -86,6 +92,14 @@ export function ProgressBar({ segments, onSeek, onSelect, selection }: {
             </div>
           );
         })}
+        {[...own, ...marks].map((m) => (
+          <div
+            key={`r${m.hand}${m.from}`}
+            className={`lane ${m.hand} ${m.exact ? '' : 'almost'}`}
+            style={{ left: `${pos(m.from)}%`, width: `${pos(m.to) - pos(m.from)}%` }}
+            title={own.includes(m) ? `${HAND_NAME[m.hand]}: этот кусок` : `${HAND_NAME[m.hand]}: ${m.exact ? 'то же' : 'почти то же'}, что в куске ${open + 1}`}
+          />
+        ))}
         {heatCells.map(([m, v]) => (
           <div key={`h${m}`} className="heat-mark" style={{ left: `${pos(m)}%`, width: `${pos(m + 1) - pos(m)}%`, opacity: Math.min(1, 0.35 + v) }} />
         ))}

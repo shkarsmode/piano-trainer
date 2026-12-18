@@ -1,7 +1,9 @@
 import { app } from '../app/app';
+import { HAND_NAME, type RepeatRow } from '../app/repeatText';
 import type { PassStats } from '../core/scoring';
 import { measureLabel } from '../core/types';
 import { useStore } from '../engine/store';
+import { Icon } from './Icon';
 
 function HeatRow({ stats, range }: { stats: PassStats; range: [number, number] }) {
   const song = app.session.song;
@@ -30,37 +32,71 @@ function HeatRow({ stats, range }: { stats: PassStats; range: [number, number] }
   return <div className="heat">{cells}</div>;
 }
 
+/** Был ли этот кусок раньше и будет ли ещё: про весь кусок или про каждую руку. */
+function RepeatRows({ rows }: { rows: RepeatRow[] }) {
+  return (
+    <ul className="repeats">
+      {rows.map((r, i) => (
+        <li key={i} className={r.icon}>
+          <Icon name={r.icon} size={17} />
+          <span>
+            {r.hand && <b className={r.hand}>{HAND_NAME[r.hand]} </b>}
+            {r.text}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 export function OverlayView() {
   const { overlay } = useStore(app.ui);
+  const { repeats } = useStore(app.settings);
+  const { compact, touch } = useStore(app.screen);
+  // На телефоне клавиш нет: вместо подсказок про них кнопки.
+  const keys = !touch && !compact;
   if (!overlay) return null;
+  if (overlay.pill) {
+    const paused = overlay.pill === 'pause';
+    return (
+      <button className="status-pill" onClick={() => app.toggle()} title={paused ? 'Продолжить' : 'Начать'}>
+        <Icon name={paused ? 'pause' : 'play'} size={14} />
+        <span>{overlay.title}</span>
+        {overlay.subtitle && <span className="note">{overlay.subtitle}</span>}
+        <span className="go">
+          {keys && <kbd>Пробел</kbd>}
+          {paused ? 'дальше' : 'старт'}
+        </span>
+      </button>
+    );
+  }
   const cls = ['overlay', overlay.compact ? 'compact' : '', overlay.tone ?? ''].join(' ');
+  const hint = overlay.hint === 'space' ? 'начать' : overlay.hint === 'again' ? 'ещё раз' : null;
+  const actions = overlay.actions?.length ? overlay.actions : !keys && hint ? [{ label: hint === 'начать' ? 'Начать' : 'Ещё раз', primary: true, run: () => app.toggle() }] : [];
   return (
     <div className={cls}>
-      <h2>{overlay.title}</h2>
-      {overlay.subtitle && <div className="subtitle">{overlay.subtitle}</div>}
-      {overlay.detail && <div className="detail">{overlay.detail}</div>}
-      {overlay.stats && overlay.range && <HeatRow stats={overlay.stats} range={overlay.range} />}
-      {overlay.actions && overlay.actions.length > 0 && (
+      <div className="ov-main">
+        <h2>{overlay.title}</h2>
+        {overlay.subtitle && <div className="subtitle">{overlay.subtitle}</div>}
+        {repeats && !!overlay.repeats?.length && <RepeatRows rows={overlay.repeats} />}
+        {overlay.detail && <div className="detail">{overlay.detail}</div>}
+        {overlay.stats && overlay.range && <HeatRow stats={overlay.stats} range={overlay.range} />}
+      </div>
+      {actions.length > 0 && (
         <div className="actions">
-          {overlay.actions.map((a) => (
+          {actions.map((a) => (
             <button key={a.label} className={`btn ${a.primary ? 'primary' : ''}`} onClick={a.run}>
               {a.label}
-              {a.key && <kbd>{a.key}</kbd>}
+              {a.key && keys && <kbd>{a.key}</kbd>}
             </button>
           ))}
         </div>
       )}
-      {overlay.hint === 'space' && (
+      {hint && keys && (
         <div className="hint">
-          <kbd>Пробел</kbd> начать
+          <kbd>Пробел</kbd> {hint}
         </div>
       )}
-      {overlay.hint === 'again' && (
-        <div className="hint">
-          <kbd>Пробел</kbd> ещё раз
-        </div>
-      )}
-      {overlay.hint && overlay.hint !== 'space' && overlay.hint !== 'again' && <div className="hint">{overlay.hint}</div>}
     </div>
   );
 }

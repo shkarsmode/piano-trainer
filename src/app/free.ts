@@ -1,8 +1,10 @@
 import type { PassStats } from '../core/scoring';
+import { measureAt } from '../core/types';
 import type { HandSel, PlayMode } from '../engine/session';
 import { Store } from '../engine/store';
-import type { App } from './app';
+import type { App, Focus } from './app';
 import { formatPct, passLine } from './format';
+import { repeatShort } from './repeatText';
 
 export interface FreeState {
   mode: PlayMode;
@@ -32,6 +34,8 @@ export class FreeController {
     last: null,
   });
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** Проход по петле закончился, и она вот-вот начнётся заново. */
+  private again = false;
 
   constructor(private readonly app: App) {
     app.session.events.on('pass', (s) => this.onPass(s));
@@ -42,9 +46,17 @@ export class FreeController {
   }
 
   reset() {
-    clearTimeout(this.timer);
+    this.stopTimers();
     const hands = this.app.availableHands();
     this.state.set((s) => ({ cursor: 0, ab: null, passes: 0, last: null, hands: hands.includes(s.hands) ? s.hands : hands[0] }));
+  }
+
+  focus(): Focus | null {
+    const s = this.state.get();
+    const song = this.app.session.song;
+    if (!song) return null;
+    const [from, to] = s.loop ? this.range() : [0, song.measures.length - 1];
+    return { from, to, hands: s.mode === 'listen' ? 'both' : s.hands };
   }
 
   range(): [number, number] {
@@ -56,7 +68,7 @@ export class FreeController {
   }
 
   play() {
-    clearTimeout(this.timer);
+    this.stopTimers();
     const s = this.state.get();
     const set = this.app.settings.get();
     const [from, to] = this.range();
@@ -76,9 +88,9 @@ export class FreeController {
   toggle() {
     const session = this.app.session;
     if (session.running) {
-      clearTimeout(this.timer);
+      this.stopTimers();
       session.pause();
-      this.app.showOverlay({ title: 'Пауза', hint: 'space' });
+      this.app.showPause();
     } else if (session.state === 'paused') {
       this.app.hideOverlay();
       session.resume();
@@ -91,21 +103,37 @@ export class FreeController {
 
   stopTimers() {
     clearTimeout(this.timer);
+    this.again = false;
   }
 
   chunk(delta: number) {
+    const session = this.app.session;
+    const song = session.song;
+    if (!song) return;
     const total = this.app.chunkCount();
-    const s = this.state.get();
-    const cur = this.app.chunkIndexAt(s.cursor);
-    const next = Math.max(0, Math.min(total - 1, cur + delta));
+    // Петля сейчас перезапустится сама: считаем, что стоим в её начале.
+    const again = this.again;
+    this.stopTimers();
+    const pos = again ? song.measures[this.range()[0]] : session.position();
+    // Считаем от того места, где играем сейчас, а не от начала прохода.
+    const cur = this.app.chunkIndexAt(measureAt(song, pos));
+    const [curFrom] = this.app.chunkRange(cur);
+    // «Назад» как в плеере: из середины куска на его начало, из самого начала на предыдущий кусок.
+    const step = delta < 0 && !this.app.atStartOf(curFrom) ? 0 : delta;
+    const next = Math.max(0, Math.min(total - 1, cur + step));
     const [from] = this.app.chunkRange(next);
-    const wasRunning = this.app.session.running;
+    const live = again || session.running || session.state === 'paused';
     this.state.set({ cursor: from, ab: null });
-    if (wasRunning || this.app.session.state === 'paused') this.play();
+    if (live) this.play();
     else {
-      this.app.session.stop();
-      this.app.session.seek(this.app.session.song!.measures[from]);
-      this.app.showOverlay({ title: `Кусок ${next + 1} из ${total}`, hint: 'space' });
+      session.stop();
+      session.seek(song.measures[from]);
+      const rep = this.app.settings.get().repeats ? this.app.repeatsOf(next) : null;
+      this.app.showOverlay({
+        title: `Кусок ${next + 1} из ${total}`,
+        subtitle: (rep && repeatShort(rep, this.app.repeatContext())) || undefined,
+        pill: 'start',
+      });
     }
   }
 
@@ -158,8 +186,16 @@ export class FreeController {
   }
 
   loop() {
-    const loop = !this.state.get().loop;
-    this.state.set({ loop, ab: loop ? this.state.get().ab : null });
+    const s = this.state.get();
+    const session = this.app.session;
+    const loop = !s.loop;
+    const live = session.running || session.state === 'paused';
+    if (loop && live) {
+      // Петля сразу берёт кусок, в котором мы сейчас, а не ждёт конца песни.
+      const [from] = this.app.chunkRange(this.app.chunkIndexAt(measureAt(session.song!, session.position())));
+      this.state.set({ loop, cursor: from });
+      this.play();
+    } else this.state.set({ loop, ab: loop ? s.ab : null });
     this.app.toast(loop ? 'Петля включена' : 'Петля выключена');
   }
 
@@ -176,6 +212,7 @@ export class FreeController {
         tone: stats && stats.accuracy >= this.app.settings.get().threshold ? 'good' : 'info',
         compact: true,
       });
+      this.again = true;
       this.timer = setTimeout(() => this.play(), 1100);
       return;
     }

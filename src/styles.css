@@ -79,6 +79,8 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
   user-select: none;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
 }
 
 button,
@@ -536,6 +538,59 @@ kbd {
   max-width: 600px;
 }
 
+/* На компьютере карточка одной колонкой, на телефоне кнопки уходят вправо. */
+.ov-main {
+  display: contents;
+}
+
+/* Повторы: был ли кусок раньше и будет ли ещё */
+
+.repeats {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  margin: 4px 0 2px;
+  padding: 11px 18px 11px 14px;
+  list-style: none;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-size: 17px;
+  text-align: left;
+}
+
+.repeats li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.repeats li:first-child {
+  font-weight: 600;
+}
+
+.repeats svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--text-dim);
+}
+
+.repeats .new svg {
+  color: var(--accent);
+}
+
+.repeats b {
+  font-weight: 600;
+}
+
+.repeats b.R {
+  color: var(--rh);
+}
+
+.repeats b.L {
+  color: var(--lh);
+}
+
 .overlay .hint {
   margin-top: 8px;
   color: var(--text-dim);
@@ -557,6 +612,67 @@ kbd {
   from {
     opacity: 0;
     transform: translate(-50%, -46%) scale(0.98);
+  }
+}
+
+/* Пауза и «готово к старту»: маленькая плашка сверху, ноты под ней видно */
+
+.status-pill {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  padding: 6px 8px 6px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--surface) 88%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18);
+  color: var(--text);
+  font: 600 14px var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+  animation: pill-in 0.15s ease-out;
+}
+
+.status-pill:hover {
+  border-color: var(--accent);
+}
+
+.status-pill .note {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+.status-pill .note::before {
+  content: '·';
+  margin-right: 8px;
+}
+
+.status-pill .go {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 4px;
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
+:root[data-touch] .status-pill .go::before,
+:root[data-compact] .status-pill .go::before {
+  content: '·';
+}
+
+@keyframes pill-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -4px);
   }
 }
 
@@ -1122,6 +1238,30 @@ kbd {
   pointer-events: none;
 }
 
+/* Где ещё звучит открытый кусок: сверху правая рука, снизу левая */
+.progress-bar .lane {
+  position: absolute;
+  top: calc(100% + 3px);
+  height: 3px;
+  border-right: 3px solid transparent;
+  border-radius: 2px;
+  background: var(--rh);
+  background-clip: padding-box;
+}
+
+.progress-bar .lane.L {
+  top: calc(100% + 7px);
+  background-color: var(--lh);
+}
+
+.progress-bar .lane.almost {
+  opacity: 0.45;
+}
+
+.progress.lanes .progress-labels {
+  margin-top: 13px;
+}
+
 .progress-labels {
   display: flex;
   justify-content: space-between;
@@ -1519,4 +1659,638 @@ span.chip.on {
   color: var(--text);
   font-size: 15px;
   font-weight: 600;
+}
+
+/* Телефон: атрибут data-compact ставит src/app/screen.ts */
+
+.phone {
+  --bar-h: 78px;
+  position: relative;
+}
+
+.phone .stage {
+  position: absolute;
+  inset: 0;
+}
+
+.pbar {
+  position: absolute;
+  inset: 0 0 auto;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.pbar-row {
+  --pad: 8px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+}
+
+.pbar .btn.icon {
+  position: relative;
+  flex: none;
+  width: 36px;
+  height: 36px;
+}
+
+.pbar .btn.icon .dot {
+  position: absolute;
+  top: 5px;
+  right: 4px;
+}
+
+.pbar .btn.icon.on {
+  color: var(--text);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+.pbar .btn.icon.warn {
+  color: var(--lh);
+  border-color: color-mix(in srgb, var(--lh) 45%, var(--border));
+}
+
+.pbar .btn.pplay {
+  width: 52px;
+}
+
+.pnav {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.pnav button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-dim);
+}
+
+.pnav .mini {
+  min-width: 40px;
+}
+
+.mini {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.15;
+  white-space: nowrap;
+}
+
+.mini small {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.mini b {
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.mini b.good,
+.phud b.good {
+  color: var(--good);
+}
+
+.mini b.bad,
+.phud b.bad {
+  color: var(--wrong);
+}
+
+.pmid {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Показатели уступают место кнопкам: не хватает ширины, прячутся первыми. */
+.pstats {
+  display: flex;
+  flex: 1 1 0;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px 14px;
+  min-width: 0;
+  height: 30px;
+  overflow: hidden;
+}
+
+/* Пустышка в начале строки: что не влезло, целиком уходит на вторую, а она скрыта. */
+.pstats::before {
+  content: '';
+  height: 30px;
+}
+
+.pbar .tempo-ctl {
+  flex: none;
+  height: 36px;
+  padding: 2px;
+}
+
+.pbar .tempo-ctl button {
+  width: 28px;
+}
+
+.pbar .tempo-ctl span {
+  min-width: 44px;
+}
+
+.psteps {
+  display: flex;
+  gap: 4px;
+}
+
+.psteps .chip {
+  justify-content: center;
+  min-width: 34px;
+  height: 34px;
+  padding: 0 var(--pad);
+  color: var(--text-dim);
+}
+
+.psteps .chip.done {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.psteps .chip.on {
+  color: var(--accent-ink);
+}
+
+.psteps svg {
+  display: block;
+}
+
+.psteps .long,
+.psteps .on .short,
+.psteps.few .short {
+  display: none;
+}
+
+.psteps .on .long,
+.psteps.few .long {
+  display: inline;
+}
+
+.pbar .seg button {
+  min-width: 30px;
+  padding: 0 var(--pad);
+}
+
+.pbar .seg svg {
+  display: block;
+}
+
+.phone .progress {
+  padding: 0 8px 12px;
+}
+
+.phone .progress-bar {
+  height: 18px;
+}
+
+/* Сама полоса тонкая, а попасть по ней пальцем можно и чуть мимо */
+.phone .progress-bar::after {
+  content: '';
+  position: absolute;
+  inset: -5px 0 -12px;
+}
+
+.phone .progress-labels {
+  display: none;
+}
+
+.phone .seg-chunk {
+  padding-left: 6px;
+  font-size: 11px;
+}
+
+/* Во время игры от панели остаётся тонкая полоска: где мы в песне */
+
+.phone.playing .pbar {
+  background: none;
+  border: 0;
+  pointer-events: none;
+}
+
+.phone.playing .progress {
+  padding: 0;
+}
+
+.phone.playing .progress-bar {
+  height: 4px;
+}
+
+.phone.playing .seg-chunk::before {
+  inset: 0 1px 0 0;
+  border-radius: 0;
+}
+
+.phone.playing .seg-chunk.current::before {
+  box-shadow: none;
+  background: color-mix(in srgb, var(--accent) 45%, var(--surface-3));
+}
+
+.phone.playing .seg-chunk span,
+.phone.playing .progress-bar .lane,
+.phone.playing .progress-bar .heat-mark,
+.phone.playing .progress-bar .sel {
+  display: none;
+}
+
+.phone.playing .progress-bar .head {
+  top: 0;
+  bottom: -3px;
+  width: 3px;
+}
+
+.phud {
+  position: absolute;
+  inset: 4px 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  pointer-events: none;
+}
+
+.phud-figures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  margin: 5px 0 0 8px;
+  padding: 3px 9px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--canvas-bg) 72%, transparent);
+  color: var(--text-dim);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.phud b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.phud button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin: 2px 4px 0 0;
+  border: 0;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--surface-3) 70%, transparent);
+  color: var(--text);
+  pointer-events: auto;
+}
+
+/* Карточка куска: слева текст, справа кнопки, клавиши остаются видны */
+
+.phone .overlay {
+  top: calc(var(--bar-h) + 8px);
+  transform: translateX(-50%);
+  flex-direction: row;
+  gap: 20px;
+  width: max-content;
+  min-width: 0;
+  max-width: calc(100% - 24px);
+  max-height: calc(100% - var(--bar-h) - 16px);
+  padding: 13px 14px 13px 18px;
+  border-radius: 14px;
+  text-align: left;
+  animation-name: pill-in;
+}
+
+.phone .ov-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  max-height: 100%;
+  overflow-y: auto;
+}
+
+.phone .overlay h2 {
+  font-size: 23px;
+}
+
+.phone .overlay .subtitle {
+  font-size: 14px;
+}
+
+.phone .overlay .detail {
+  font-size: 14px;
+  max-width: 460px;
+}
+
+.phone .repeats {
+  gap: 4px;
+  margin: 3px 0;
+  padding: 7px 12px 7px 9px;
+  border-radius: 10px;
+  font-size: 14px;
+}
+
+.phone .repeats li {
+  gap: 8px;
+}
+
+.phone .repeats svg {
+  margin-top: 1px;
+}
+
+.phone .overlay .actions {
+  flex: none;
+  flex-direction: column;
+  align-self: stretch;
+  margin: 0;
+}
+
+.phone .overlay .actions .btn {
+  min-width: 124px;
+  height: 44px;
+}
+
+.phone .heat {
+  justify-content: flex-start;
+  margin-top: 4px;
+}
+
+.phone .heat i {
+  width: 18px;
+  height: 18px;
+}
+
+.phone .overlay.compact {
+  top: 56px;
+  padding: 10px 22px;
+  text-align: center;
+}
+
+.phone .overlay.compact h2 {
+  font-size: 28px;
+}
+
+.phone .status-pill {
+  top: calc(var(--bar-h) + 10px);
+}
+
+/* Внизу, над клавишами: карточка и ноты остаются видны */
+:root[data-compact] .toast {
+  bottom: 14px;
+  width: max-content;
+  max-width: calc(100% - 24px);
+}
+
+/* Самые узкие экраны: те же кнопки, только теснее */
+@media (max-width: 700px) {
+  .pbar-row {
+    --pad: 6px;
+    gap: 5px;
+    padding: 5px 6px;
+  }
+
+  .pnav button {
+    width: 30px;
+  }
+
+  .pbar .btn.pplay {
+    width: 44px;
+  }
+}
+
+@media (orientation: portrait) {
+  .phone {
+    --bar-h: 122px;
+  }
+
+  .pbar-row {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px 4px;
+  }
+
+  .pbar .pmid {
+    order: 1;
+    flex-basis: 100%;
+    justify-content: center;
+  }
+
+  /* Во всю ширину помещаются полные названия шагов, но не вместе с кнопкой трудных мест */
+  .pmid:not(:has(.warn)) .psteps .short {
+    display: none;
+  }
+
+  .pmid:not(:has(.warn)) .psteps .long {
+    display: inline;
+  }
+
+  .phone .pstats {
+    display: none;
+  }
+
+  .phone .overlay {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+    width: calc(100% - 24px);
+    padding: 16px;
+  }
+
+  .phone .overlay .actions {
+    flex-direction: row;
+  }
+
+  .phone .overlay .actions .btn {
+    flex: 1;
+    min-width: 0;
+  }
+
+  .phone .overlay.compact {
+    top: 120px;
+    width: max-content;
+  }
+}
+
+/* Меню телефона */
+
+.pmenu {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.pmenu .btn {
+  justify-content: flex-start;
+  height: 46px;
+}
+
+.pmenu .wide {
+  grid-column: 1 / -1;
+}
+
+.pmenu .state {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+:root[data-compact] :is(.drawer, .modal) header {
+  padding: 10px 12px 4px 18px;
+}
+
+:root[data-compact] :is(.drawer, .modal) header h2 {
+  font-size: 19px;
+}
+
+:root[data-compact] :is(.drawer, .modal) .body {
+  padding: 4px 18px 20px;
+}
+
+:root[data-compact] .modal {
+  max-height: calc(100% - 16px);
+}
+
+:root[data-compact] .row {
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 6px 0;
+}
+
+:root[data-compact] .row .ctl {
+  gap: 6px;
+}
+
+:root[data-compact] .row .btn.small {
+  padding: 0 8px;
+}
+
+/* Библиотека на телефоне */
+
+:root[data-compact] .lib-head {
+  gap: 12px;
+  padding: 10px 16px 6px;
+}
+
+:root[data-compact] .lib-head h1 {
+  font-size: 19px;
+  white-space: nowrap;
+}
+
+:root[data-compact] .lib-head .sub {
+  display: none;
+}
+
+:root[data-compact] .today {
+  gap: 16px;
+  margin: 0;
+}
+
+:root[data-compact] .today-cell .label {
+  font-size: 9.5px;
+}
+
+:root[data-compact] .today-cell .value {
+  font-size: 15px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+:root[data-compact] .lib-body {
+  padding: 0 16px 24px;
+}
+
+:root[data-compact] .lib-section {
+  margin-top: 12px;
+}
+
+:root[data-compact] .lib-section h2 {
+  margin-bottom: 8px;
+}
+
+:root[data-compact] .cards {
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+:root[data-compact] .card {
+  min-height: 0;
+  padding: 11px 13px;
+}
+
+:root[data-compact] .card-title {
+  font-size: 17px;
+}
+
+:root[data-compact] .card-sub {
+  font-size: 13px;
+}
+
+:root[data-compact] .card-meta {
+  padding-top: 6px;
+}
+
+:root[data-compact] .card-progress {
+  margin-top: 8px;
+  gap: 6px;
+}
+
+:root[data-compact] .device-pill {
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  justify-content: center;
+}
+
+:root[data-compact] .device-pill span:last-child,
+:root[data-compact] .lib-head .btn .text {
+  display: none;
+}
+
+:root[data-compact] .lib-foot {
+  margin-top: 20px;
+}
+
+@media (orientation: portrait) {
+  :root[data-compact] .lib-head {
+    flex-wrap: wrap;
+  }
+
+  :root[data-compact] .today {
+    order: 1;
+    flex-basis: 100%;
+  }
+
+  :root[data-compact] .top-actions {
+    margin-left: auto;
+  }
+}
+
+:root[data-touch] .card-delete {
+  opacity: 1;
+}
+
+/* Меньше 16px нельзя: iPhone приблизит всю страницу, когда откроется поле */
+:root[data-touch] :is(input, select) {
+  font-size: 16px;
 }
