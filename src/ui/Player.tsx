@@ -88,7 +88,7 @@ function FreeToolbar() {
         </button>
       )}
       <div className="spacer" />
-      <PlayButtons running={running} paused={hud.state === 'paused'} onRestart={() => app.free.restart()} />
+      <PlayButtons running={running} paused={hud.state === 'paused' && !hud.looking} onRestart={() => app.restart()} />
     </div>
   );
 }
@@ -152,7 +152,7 @@ function LearnToolbar() {
         Куски
       </button>
       <div className="spacer" />
-      <PlayButtons running={running} paused={hud.state === 'paused'} onRestart={() => app.learn.restart()} />
+      <PlayButtons running={running} paused={hud.state === 'paused' && !hud.looking} onRestart={() => app.restart()} />
     </div>
   );
 }

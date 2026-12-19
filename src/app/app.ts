@@ -18,6 +18,7 @@ import { Calibration } from './calibration';
 import { FreeController } from './free';
 import { LearnController } from './learn';
 import { updateMeasureStats } from './learnPlan';
+import { LookController } from './look';
 import { dayKey, loadAllProgress, loadDays, loadProgress, saveDay, saveProgress, type SongProgress } from './progress';
 import type { RepeatContext, RepeatRow } from './repeatText';
 import { watchScreen } from './screen';
@@ -78,8 +79,12 @@ export interface Focus {
 interface Controller {
   focus(): Focus | null;
   toggle(): void;
+  /** Заново, с отсчётом. */
   restart(): void;
-  chunk(delta: number): void;
+  /** countIn: если это возврат в начало куска и музыка пойдёт сразу, то с отсчётом. */
+  chunk(delta: number, countIn?: boolean): void;
+  /** На месте t компьютер играет сам, а мы слушаем. */
+  listensAt(t: number): boolean;
   tempo(delta: number): void;
   hand(): void;
   loop(): void;
@@ -108,6 +113,7 @@ export class App {
   readonly session: Session;
   readonly free: FreeController;
   readonly learn: LearnController;
+  readonly look: LookController;
   readonly calibration: Calibration;
   private readonly computerOut: ComputerOut;
   private readonly inputOut: ComputerOut;
@@ -141,6 +147,7 @@ export class App {
     this.midi.onPrefs = (p) => this.updateSettings({ midiInput: p.input, midiOutput: p.output });
     this.free = new FreeController(this);
     this.learn = new LearnController(this);
+    this.look = new LookController(this);
     this.calibration = new Calibration(() => this.clickOut());
     keepScreenOn(this.session);
     // На телефоне клавиши подстраиваются под то, что сейчас играем.
@@ -216,7 +223,7 @@ export class App {
     return this.library.get().songs.find((s) => s.id === id) ?? null;
   }
 
-  private ctrl(): Controller {
+  ctrl(): Controller {
     return this.ui.get().playerMode === 'learn' ? this.learn : this.free;
   }
 
@@ -335,9 +342,13 @@ export class App {
   private focusNotes(song: Song): Note[] {
     const f = this.ctrl().focus();
     if (!f) return song.notes;
-    const t0 = song.measures[f.from] - 1e-6;
-    const t1 = song.measures[f.to] - 1e-6;
-    const mine = song.notes.filter((n) => n.time >= t0 && n.time < t1 && (f.hands === 'both' ? n.part !== 'bg' : n.part === f.hands));
+    const within = (n: Note, from: number, to: number) => n.time >= song.measures[from] - 1e-6 && n.time < song.measures[to] - 1e-6;
+    const { seen } = this.look;
+    const mine = song.notes.filter((n) => {
+      if (within(n, f.from, f.to)) return f.hands === 'both' ? n.part !== 'bg' : n.part === f.hands;
+      // Листаем: из других кусков нужны обе руки.
+      return !!seen && n.part !== 'bg' && within(n, seen[0], seen[1]);
+    });
     return mine.length ? mine : song.notes;
   }
 
@@ -377,13 +388,15 @@ export class App {
     return res.length ? res : ['both'];
   }
 
-  recordPass(stats: PassStats | null, from: number, to: number) {
+  /** part: сыграли не с начала, а с места, куда пролистали. Ошибки по тактам запоминаем, а в рекорды это не идёт. */
+  recordPass(stats: PassStats | null, from: number, to: number, part = false) {
     if (!stats) return;
     const clean = stats.accuracy >= this.settings.get().threshold;
+    const record = stats.mode === 'tempo' && !part;
     this.patchProgress((sp) => ({
       measureStats: updateMeasureStats(sp.measureStats, stats, from, to),
-      bestTempo: stats.mode === 'tempo' && clean ? Math.max(sp.bestTempo, stats.tempo) : sp.bestTempo,
-      bestAccuracy: stats.mode === 'tempo' ? Math.max(sp.bestAccuracy, stats.accuracy) : sp.bestAccuracy,
+      bestTempo: record && clean ? Math.max(sp.bestTempo, stats.tempo) : sp.bestTempo,
+      bestAccuracy: record ? Math.max(sp.bestAccuracy, stats.accuracy) : sp.bestAccuracy,
       lastPlayed: Date.now(),
     }));
     this.heat.set({ measures: this.progress.get().data?.measureStats ?? null });
@@ -445,6 +458,14 @@ export class App {
     if (this.ui.get().overlay) this.ui.set({ overlay: null });
   }
 
+  /** Взялись листать ноты: музыка встаёт, сама больше не начнётся, плашка и короткое сообщение уходят. */
+  hush() {
+    this.ctrl().stopTimers();
+    this.session.pause();
+    const o = this.ui.get().overlay;
+    if (o?.pill || o?.compact) this.hideOverlay();
+  }
+
   toast(text: string) {
     clearTimeout(this.toastTimer);
     this.ui.set({ toast: { text, id: ++this.toastId } });
@@ -459,6 +480,11 @@ export class App {
   toggle() {
     void this.audio.unlock();
     this.ctrl().toggle();
+  }
+
+  restart() {
+    void this.audio.unlock();
+    this.ctrl().restart();
   }
 
   testSound(target: 'computer' | 'piano') {
@@ -479,7 +505,7 @@ export class App {
     if (song.notes.some((n) => n.midi <= 23)) return false;
     this.controlKeys.add(ev.midi);
     void this.audio.unlock();
-    if (ev.midi === 21) this.ctrl().restart();
+    if (ev.midi === 21) this.restart();
     else if (ev.midi === 22) this.toggle();
     else this.ctrl().chunk(1);
     return true;
@@ -540,6 +566,8 @@ export class App {
       }
     }
     const ctrl = this.ctrl();
+    // Пока листаем, карточки не видно: её кнопки клавишами не нажать.
+    const actions = this.session.looking === null ? ui.overlay?.actions : undefined;
     switch (code) {
       case 'Space':
         e.preventDefault();
@@ -547,7 +575,7 @@ export class App {
         break;
       case 'KeyR':
         if (!e.repeat) {
-          const again = ui.overlay?.actions?.find((a) => a.key === 'R');
+          const again = actions?.find((a) => a.key === 'R');
           if (again) again.run();
           else ctrl.restart();
         }
@@ -587,7 +615,7 @@ export class App {
         break;
       }
       case 'Enter': {
-        const primary = ui.overlay?.actions?.find((a) => a.primary);
+        const primary = actions?.find((a) => a.primary);
         if (primary) {
           e.preventDefault();
           primary.run();

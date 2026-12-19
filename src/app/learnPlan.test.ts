@@ -8,6 +8,7 @@ import {
   hardSpots,
   initialTempo,
   makeUnit,
+  skipsNotes,
   type LearnConfig,
   type UnitProgress,
   updateMeasureStats,
@@ -137,6 +138,27 @@ describe('оценка прохода', () => {
     const whole = buildPlan(big, [0, 4, 8]).find((u) => u.kind === 'whole')!;
     const r = evaluatePass(whole, { ...freshProgress(1), step: 0 }, stats(0.93), cfg);
     expect(r.event).toBe('learned');
+  });
+});
+
+describe('старт с места, куда пролистали', () => {
+  // Такты по 2 с. Правая играет в начале каждого, левая только со второго.
+  const s = song(4, (m) => (m === 0 ? ['R'] : ['R', 'L']));
+  const unit = makeUnit(s, 'chunk', 0, 4);
+
+  it('с самого начала куска это обычный проход', () => {
+    expect(skipsNotes(s, unit, 'both', 0)).toBe(false);
+    expect(skipsNotes(s, makeUnit(s, 'chunk', 2, 4), 'both', 4)).toBe(false);
+  });
+
+  it('нота осталась позади: в счёт такой проход не идёт', () => {
+    expect(skipsNotes(s, unit, 'R', 0.5)).toBe(true);
+    expect(skipsNotes(s, unit, 'both', 2)).toBe(true);
+  });
+
+  it('позади только чужая рука: ничего не пропущено', () => {
+    expect(skipsNotes(s, unit, 'L', 2)).toBe(false);
+    expect(skipsNotes(s, unit, 'L', 2.1)).toBe(true);
   });
 });
 

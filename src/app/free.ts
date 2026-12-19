@@ -34,6 +34,8 @@ export class FreeController {
     last: null,
   });
   private timer: ReturnType<typeof setTimeout> | undefined;
+  /** Начали с места, куда пролистали, посреди такта или петли. */
+  private part = false;
   /** Проход по петле закончился, и она вот-вот начнётся заново. */
   private again = false;
 
@@ -67,11 +69,13 @@ export class FreeController {
     return [Math.min(s.cursor, total - 1), total];
   }
 
-  play() {
+  /** Отсчёт только по просьбе: клавиша R и кнопки «в начало». at: начать с места, куда пролистали. */
+  play({ at, countIn = false }: { at?: number; countIn?: boolean } = {}) {
     this.stopTimers();
     const s = this.state.get();
     const set = this.app.settings.get();
     const [from, to] = this.range();
+    this.part = at !== undefined && at > this.app.session.song!.measures[from] + 1e-6;
     this.app.hideOverlay();
     this.app.session.start({
       mode: s.mode,
@@ -80,9 +84,20 @@ export class FreeController {
       from,
       to,
       tempo: s.tempo,
-      countIn: set.countIn,
+      countIn: countIn && set.countIn,
       metronome: set.metronome,
+      startAt: at,
     });
+  }
+
+  listensAt(): boolean {
+    return this.state.get().mode === 'listen';
+  }
+
+  /** Переставить начало на такт measure. Выбранная петля остаётся, только если он внутри неё. */
+  private moveTo(measure: number) {
+    const { ab } = this.state.get();
+    this.state.set({ cursor: measure, ab: ab && measure >= ab[0] && measure < ab[1] ? ab : null });
   }
 
   toggle() {
@@ -91,14 +106,27 @@ export class FreeController {
       this.stopTimers();
       session.pause();
       this.app.showPause();
+      return;
+    }
+    const at = session.looking;
+    if (at !== null && !session.isPausedAt(at)) {
+      this.moveTo(measureAt(session.song!, at));
+      this.play({ at });
     } else if (session.state === 'paused') {
       this.app.hideOverlay();
       session.resume();
     } else this.play();
   }
 
+  /** Заново с отсчётом. Если пролистали, то с начала куска, который сейчас видно. */
   restart() {
-    this.play();
+    const { looking, song } = this.app.session;
+    if (looking !== null) {
+      const m = measureAt(song!, looking);
+      this.moveTo(m);
+      if (!this.state.get().ab) this.state.set({ cursor: this.app.chunkRange(this.app.chunkIndexAt(m))[0] });
+    }
+    this.play({ countIn: true });
   }
 
   stopTimers() {
@@ -106,7 +134,7 @@ export class FreeController {
     this.again = false;
   }
 
-  chunk(delta: number) {
+  chunk(delta: number, countIn = false) {
     const session = this.app.session;
     const song = session.song;
     if (!song) return;
@@ -124,7 +152,7 @@ export class FreeController {
     const [from] = this.app.chunkRange(next);
     const live = again || session.running || session.state === 'paused';
     this.state.set({ cursor: from, ab: null });
-    if (live) this.play();
+    if (live) this.play({ countIn: countIn && delta < 0 });
     else {
       session.stop();
       session.seek(song.measures[from]);
@@ -169,12 +197,19 @@ export class FreeController {
 
   setMode(mode: PlayMode) {
     this.state.set({ mode });
-    if (this.app.session.running || this.app.session.state === 'paused') this.play();
+    this.changed();
   }
 
   setHands(hands: HandSel) {
     this.state.set({ hands });
-    if (this.app.session.running || this.app.session.state === 'paused') this.play();
+    this.changed();
+  }
+
+  /** Сменили руку или режим: проход начинается заново. Но если листали, музыка ждёт, пока её не пустят. */
+  private changed() {
+    const { session } = this.app;
+    if (session.looking !== null) session.forget();
+    else if (session.running || session.state === 'paused') this.play();
   }
 
   hand() {
@@ -189,12 +224,13 @@ export class FreeController {
     const s = this.state.get();
     const session = this.app.session;
     const loop = !s.loop;
-    const live = session.running || session.state === 'paused';
-    if (loop && live) {
+    const looking = session.looking !== null;
+    if (loop && (looking || session.running || session.state === 'paused')) {
       // Петля сразу берёт кусок, в котором мы сейчас, а не ждёт конца песни.
       const [from] = this.app.chunkRange(this.app.chunkIndexAt(measureAt(session.song!, session.position())));
       this.state.set({ loop, cursor: from });
-      this.play();
+      if (looking) session.forget();
+      else this.play();
     } else this.state.set({ loop, ab: loop ? s.ab : null });
     this.app.toast(loop ? 'Петля включена' : 'Петля выключена');
   }
@@ -204,7 +240,7 @@ export class FreeController {
     const s = this.state.get();
     this.state.set({ passes: s.passes + 1, last: stats });
     const [from, to] = this.range();
-    this.app.recordPass(stats, from, to);
+    this.app.recordPass(stats, from, to, this.part);
     if (s.loop) {
       this.app.showOverlay({
         title: stats ? `Точность ${formatPct(stats.accuracy)}` : 'Ещё раз',

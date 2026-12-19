@@ -34,6 +34,8 @@ export interface HudState {
   waiting: boolean;
   live: number | null;
   measure: number;
+  /** Музыка стоит, ноты листают руками. */
+  looking: boolean;
 }
 
 export interface Label {
@@ -63,6 +65,8 @@ interface SchedEvent {
 }
 
 const LOOKAHEAD_MS = 80;
+/** «В темпе» первая нота падает столько секунд: успеваешь поставить руки и без отсчёта. */
+const RUN_UP = 1.2;
 
 export function clicksPerBar(song: Song) {
   const i = song.pickup && song.measures.length > 2 ? 1 : 0;
@@ -75,7 +79,7 @@ export class Session {
   song: Song | null = null;
   cfg: PassConfig | null = null;
   readonly clock = new Clock();
-  readonly hud = new Store<HudState>({ state: 'idle', waiting: false, live: null, measure: 0 });
+  readonly hud = new Store<HudState>({ state: 'idle', waiting: false, live: null, measure: 0, looking: false });
   readonly events = new Emitter<{ pass: PassStats | null; start: PassConfig; state: SessionState }>();
   tempoScorer: TempoScorer | null = null;
   waitScorer: WaitScorer | null = null;
@@ -84,7 +88,8 @@ export class Session {
   userPedal = false;
   passFrom = 0;
   passTo = 0;
-  playFrom = 0;
+  /** Место, до которого долистали. Сама пауза и счёт при этом остаются где были. */
+  looking: number | null = null;
   lastStats: PassStats | null = null;
   activeMs = 0;
   private passEnd = 0;
@@ -92,8 +97,6 @@ export class Session {
   private pausedAt = 0;
   /** Щелчки отсчёта, время в песне. По ним идёт цифра на экране. */
   private countClicks: number[] = [];
-  /** После паузы, пока идёт отсчёт, ноты стоят там, где их остановили: как у видео. */
-  private holdView = false;
   private sched: SchedEvent[] = [];
   private si = 0;
   private userParts = new Set<Part>();
@@ -171,7 +174,7 @@ export class Session {
     return { beat, n };
   }
 
-  /** Щелчки отсчёта на долях песни перед at: попадают в такт музыке, даже если пауза пришлась между долями. */
+  /** Щелчки отсчёта на долях песни перед at: попадают в такт музыке, откуда бы ни начинали. */
   private countClicksBefore(at: number): number[] {
     const { beat, n } = this.countInfo(at);
     const res = this.song!.beats.filter((b) => b.time < at - 1e-4).slice(-n).map((b) => b.time);
@@ -210,7 +213,8 @@ export class Session {
     const song = this.song;
     if (!song) return;
     const wall = performance.now();
-    if (this.state !== 'idle' && this.state !== 'finished') this.env.out().cancel(wall);
+    if (this.running) this.env.out().cancel(wall);
+    this.unlook();
     this.cfg = cfg;
     const last = song.measures.length - 1;
     const from = song.measures[Math.max(0, Math.min(cfg.from, last - 1))];
@@ -219,7 +223,6 @@ export class Session {
     this.passFrom = startAt;
     this.passTo = to;
     this.passMeasure = measureAt(song, startAt);
-    this.playFrom = startAt;
     this.setParts(cfg);
     const user: Note[] = [];
     const others: Note[] = [];
@@ -232,12 +235,10 @@ export class Session {
     this.waitScorer = cfg.mode === 'wait' ? new WaitScorer(user, others, cfg.tempo) : null;
     const lastUser = user.reduce((m, n) => Math.max(m, n.time), -Infinity);
     this.passEnd = cfg.mode === 'tempo' && user.length ? Math.max(to, lastUser + (win.miss / 1000) * cfg.tempo + 0.05) : to;
-    this.holdView = false;
     this.build(startAt, to, cfg.countIn);
-    const pre = cfg.countIn ? startAt - this.countClicks[0] : 0.3 * cfg.tempo;
     this.clock.setTempo(cfg.tempo, wall);
     this.clock.setGate(Infinity, wall);
-    this.clock.start(startAt - pre, wall);
+    this.clock.start(startAt - this.leadIn(cfg, startAt, user.length > 0), wall);
     this.clock.jumps++;
     this.userDown.clear();
     this.labels = [];
@@ -248,55 +249,75 @@ export class Session {
     this.events.emit('start', cfg);
   }
 
+  /** За сколько до первой ноты пускаем музыку. С места, куда долистали, слушаем и ждём нажатия сразу. */
+  private leadIn(cfg: PassConfig, at: number, play: boolean): number {
+    if (cfg.countIn) return at - this.countClicks[0];
+    if (cfg.mode === 'tempo' && play) return RUN_UP * cfg.tempo;
+    return cfg.startAt === undefined ? 0.3 * cfg.tempo : 0;
+  }
+
   pause() {
     if (!this.running) return;
     const wall = performance.now();
-    const t = this.clock.now(wall);
-    const counting = this.state === 'countin';
     this.clock.stop(wall);
     this.env.out().cancel(wall);
-    // Пауза во время отсчёта: стоим там, откуда должна была пойти музыка.
-    this.pausedAt = counting ? this.playFrom : Math.max(this.passFrom, Math.min(t, this.passTo));
-    if (counting) this.clock.jumpTo(this.pausedAt, wall);
-    this.holdView = false;
+    this.pausedAt = Math.min(this.clock.now(wall), this.passTo);
     this.setState('paused');
   }
 
-  /** Дальше с того же места. В темпе и при прослушивании сначала отсчёт в такт, ноты в это время стоят. */
+  /** Дальше с того же места и сразу, без отсчёта: как у видео. */
   resume() {
     if (this.state !== 'paused' || !this.cfg) return;
     const wall = performance.now();
-    const at = this.pausedAt;
-    this.playFrom = at;
-    if (this.cfg.mode === 'wait') {
-      this.build(at, this.passTo, false);
-      this.clock.start(at, wall);
-      this.setState('playing');
-    } else {
-      this.build(at, this.passTo, true);
-      this.clock.start(this.countClicks[0], wall);
-      this.holdView = true;
-      this.setState('countin');
-    }
-    // Первый щелчок сразу, не дожидаясь таймера.
+    this.unlook();
+    this.build(Math.max(this.pausedAt, this.passFrom), this.passTo, false);
+    this.clock.start(this.pausedAt, wall);
+    this.setState('playing');
     this.pump(wall);
   }
 
-  /** Время для картинки и полоски прогресса: после паузы, пока идёт отсчёт, это место паузы. */
-  viewTime(wall = performance.now()): number {
-    const t = this.clock.now(wall);
-    return this.holdView && this.state === 'countin' ? Math.max(t, this.playFrom) : t;
+  /** Листаем: ноты встают на место t. Пауза остаётся где была, и к ней можно вернуться. */
+  look(t: number) {
+    if (this.running || !this.song) return;
+    this.looking = t;
+    this.hud.set({ looking: true, measure: measureAt(this.song, t) });
   }
 
-  /** Где мы в песне: во время отсчёта это место, откуда пойдёт музыка. */
+  private unlook() {
+    this.looking = null;
+    this.hud.set({ looking: false });
+  }
+
+  /** Стоим на паузе ровно в месте t. */
+  isPausedAt(t: number): boolean {
+    return this.state === 'paused' && Math.abs(t - this.pausedAt) < 1e-3;
+  }
+
+  /** Где пауза, если она есть. */
+  get pausePlace(): number | null {
+    return this.state === 'paused' ? this.pausedAt : null;
+  }
+
+  /** Время для картинки и полоски прогресса. */
+  viewTime(wall = performance.now()): number {
+    return this.looking ?? this.clock.now(wall);
+  }
+
+  /** Где мы в песне. Пока ноты только подлетают, это место, откуда пойдёт музыка. */
   position(wall = performance.now()): number {
-    return this.state === 'countin' ? this.playFrom : this.clock.now(wall);
+    const t = this.viewTime(wall);
+    return this.looking === null && (this.running || this.state === 'paused') ? Math.max(t, this.passFrom) : t;
+  }
+
+  /** Листали и сменили руку или режим: продолжать с паузы уже нечего. Ноты остаются на месте. */
+  forget() {
+    if (this.state === 'paused') this.setState('idle');
   }
 
   stop() {
     const wall = performance.now();
-    if (this.state !== 'idle' && this.state !== 'finished') this.env.out().cancel(wall);
-    this.holdView = false;
+    if (this.running) this.env.out().cancel(wall);
+    this.unlook();
     this.clock.stop(wall);
     this.sched = [];
     this.si = 0;
@@ -305,6 +326,7 @@ export class Session {
 
   seek(time: number) {
     if (this.running || !this.song) return;
+    this.unlook();
     this.clock.jumpTo(time, performance.now());
     this.hud.set({ measure: measureAt(this.song, time) });
   }
@@ -385,10 +407,7 @@ export class Session {
     if (!this.running || !this.cfg) return;
     if (this.cfg.mode !== 'wait' || wall - this.lastInput < 15000) this.activeMs += Math.min(dt, 100);
     const t = this.clock.now(wall);
-    if (this.state === 'countin' && t >= this.playFrom - 1e-4) {
-      this.holdView = false;
-      this.setState('playing');
-    }
+    if (this.state === 'countin' && t >= this.passFrom - 1e-4) this.setState('playing');
     this.syncGate(wall);
     this.tempoScorer?.advance(this.clock.songAt(wall - this.env.latencyMs()));
     this.pump(wall);
@@ -401,7 +420,7 @@ export class Session {
       this.hud.set({
         waiting: this.clock.isWaiting(wall),
         live: this.tempoScorer?.live() ?? this.waitScorer?.live() ?? null,
-        measure: Math.max(this.passMeasure, measureAt(this.song!, this.viewTime(wall))),
+        measure: Math.max(this.passMeasure, measureAt(this.song!, t)),
       });
     }
   };
@@ -429,7 +448,7 @@ export class Session {
 
   nextKeys(t: number): NextKey[] {
     const res: NextKey[] = [];
-    if (!this.running && this.state !== 'paused') return res;
+    if (this.looking !== null || (!this.running && this.state !== 'paused')) return res;
     if (this.waitScorer) {
       const g = this.waitScorer.current;
       if (!g) return res;

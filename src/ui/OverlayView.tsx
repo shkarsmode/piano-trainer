@@ -1,4 +1,4 @@
-import { app } from '../app/app';
+import { app, type Overlay } from '../app/app';
 import { HAND_NAME, type RepeatRow } from '../app/repeatText';
 import type { PassStats } from '../core/scoring';
 import { measureLabel } from '../core/types';
@@ -49,33 +49,21 @@ function RepeatRows({ rows }: { rows: RepeatRow[] }) {
   );
 }
 
-export function OverlayView() {
-  const { overlay } = useStore(app.ui);
+/** away: ноты листают, карточка не мешает. Из страницы её не убираем: палец мог начать движение с неё. */
+function Card({ overlay, keys, away }: { overlay: Overlay; keys: boolean; away: boolean }) {
   const { repeats } = useStore(app.settings);
-  const { compact, touch } = useStore(app.screen);
-  // На телефоне клавиш нет: вместо подсказок про них кнопки.
-  const keys = !touch && !compact;
-  if (!overlay) return null;
-  if (overlay.pill) {
-    const paused = overlay.pill === 'pause';
-    return (
-      <button className="status-pill" onClick={() => app.toggle()} title={paused ? 'Продолжить' : 'Начать'}>
-        <Icon name={paused ? 'pause' : 'play'} size={14} />
-        <span>{overlay.title}</span>
-        {overlay.subtitle && <span className="note">{overlay.subtitle}</span>}
-        <span className="go">
-          {keys && <kbd>Пробел</kbd>}
-          {paused ? 'дальше' : 'старт'}
-        </span>
-      </button>
-    );
-  }
-  const cls = ['overlay', overlay.compact ? 'compact' : '', overlay.tone ?? ''].join(' ');
+  const cls = ['overlay', overlay.compact ? 'compact' : '', overlay.tone ?? '', away ? 'away' : ''].join(' ');
   const hint = overlay.hint === 'space' ? 'начать' : overlay.hint === 'again' ? 'ещё раз' : null;
   const actions = overlay.actions?.length ? overlay.actions : !keys && hint ? [{ label: hint === 'начать' ? 'Начать' : 'Ещё раз', primary: true, run: () => app.toggle() }] : [];
   return (
     <div className={cls}>
-      <div className="ov-main">
+      <div
+        className="ov-main"
+        ref={(el) => {
+          // Не поместилась целиком: палец прокручивает саму карточку, а не ноты.
+          el?.toggleAttribute('data-long', el.scrollHeight > el.clientHeight + 1);
+        }}
+      >
         <h2>{overlay.title}</h2>
         {overlay.subtitle && <div className="subtitle">{overlay.subtitle}</div>}
         {repeats && !!overlay.repeats?.length && <RepeatRows rows={overlay.repeats} />}
@@ -98,5 +86,69 @@ export function OverlayView() {
         </div>
       )}
     </div>
+  );
+}
+
+/** Плашка сверху: что сейчас и что сделает касание или пробел. На телефоне рядом «заново», на компьютере это R. */
+function Pill({ icon, title, note, go, keys }: { icon: 'play' | 'pause'; title: string; note?: string; go: string; keys: boolean }) {
+  const { compact } = useStore(app.screen);
+  return (
+    <div className="pills">
+      <button className="status-pill" onClick={() => app.toggle()}>
+        <Icon name={icon} size={14} />
+        <span>{title}</span>
+        {note && <span className="note">{note}</span>}
+        <span className="go">
+          {keys && <kbd>Пробел</kbd>}
+          {go}
+        </span>
+      </button>
+      {compact && (
+        <button className="again" onClick={() => app.restart()} aria-label="Заново">
+          <Icon name="restart" size={18} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Листаем: где мы в песне и что отсюда будет. */
+function LookPill({ keys }: { keys: boolean }) {
+  const { measure } = useStore(app.session.hud);
+  const { compact, portrait } = useStore(app.screen);
+  useStore(app.free.state);
+  const song = app.session.song!;
+  const go = app.ctrl().listensAt(app.session.position()) ? 'слушать' : 'играть';
+  return (
+    <Pill
+      icon="play"
+      title={`Такт ${measureLabel(song, measure)}`}
+      note={app.chunkCount() > 1 ? `кусок ${app.chunkIndexAt(measure) + 1}` : undefined}
+      go={compact && portrait ? go : `${go} отсюда`}
+      keys={keys}
+    />
+  );
+}
+
+export function OverlayView() {
+  const { overlay } = useStore(app.ui);
+  const { looking } = useStore(app.session.hud);
+  const { compact, touch } = useStore(app.screen);
+  // На телефоне клавиш нет: вместо подсказок про них кнопки.
+  const keys = !touch && !compact;
+  return (
+    <>
+      {overlay && !overlay.pill && <Card overlay={overlay} keys={keys} away={looking} />}
+      {looking && <LookPill keys={keys} />}
+      {!looking && overlay?.pill && (
+        <Pill
+          icon={overlay.pill === 'pause' ? 'pause' : 'play'}
+          title={overlay.title}
+          note={overlay.subtitle}
+          go={overlay.pill === 'pause' ? 'дальше' : 'старт'}
+          keys={keys}
+        />
+      )}
+    </>
   );
 }

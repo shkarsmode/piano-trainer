@@ -1,5 +1,5 @@
 import type { PassStats } from '../core/scoring';
-import { measureLabel } from '../core/types';
+import { measureAt, measureLabel } from '../core/types';
 import { Store } from '../engine/store';
 import type { App, Focus } from './app';
 import { formatPct, passLine, plural } from './format';
@@ -12,6 +12,7 @@ import {
   initialTempo,
   makeUnit,
   needFor,
+  skipsNotes,
   stepLabel,
   stepPlay,
   type LearnConfig,
@@ -36,6 +37,8 @@ export interface LearnState {
   warmIndex: number;
   hardList: Array<[number, number]>;
   last: PassStats | null;
+  /** Слушаем то, до чего ещё не дошли: с какого такта. Учёба при этом стоит на своём куске. */
+  ahead: number | null;
 }
 
 const round2 = (v: number) => Math.round(v * 100) / 100;
@@ -51,9 +54,12 @@ export class LearnController {
     warmIndex: 0,
     hardList: [],
     last: null,
+    ahead: null,
   });
   private timer: ReturnType<typeof setTimeout> | undefined;
   private pending = false;
+  /** Начали с места, куда пролистали, и часть нот осталась позади: в счёт такой проход не идёт. */
+  private part = false;
 
   constructor(private readonly app: App) {
     app.session.events.on('pass', (s) => this.onPass(s));
@@ -73,6 +79,8 @@ export class LearnController {
   }
 
   focus(): Focus | null {
+    const { ahead } = this.state.get();
+    if (ahead !== null) return { from: ahead, to: this.song.measures.length - 1, hands: 'both' };
     const u = this.unit();
     if (!u) return null;
     return { from: u.from, to: u.to, hands: this.state.get().warm ? u.hands : stepPlay(u, this.currentStep(u)).hands };
@@ -142,7 +150,7 @@ export class LearnController {
     let index = plan.findIndex((u) => u.key === data?.current);
     const front = this.frontier(plan);
     if (index < 0 || index > front) index = front;
-    this.state.set({ plan, index, hard: null, hardProgress: null, warm: null, warmIndex: 0, last: null });
+    this.state.set({ plan, index, hard: null, hardProgress: null, warm: null, warmIndex: 0, last: null, ahead: null });
     this.refreshHard();
     this.app.session.stop();
     const warm = withWarmup ? this.buildWarmup() : [];
@@ -164,7 +172,7 @@ export class LearnController {
     index = Math.max(0, Math.min(index < 0 ? 0 : index, this.frontier(plan)));
     this.stopTimers();
     this.app.session.stop();
-    this.state.set({ plan, index, hard: null, hardProgress: null, warm: null, warmIndex: 0 });
+    this.state.set({ plan, index, hard: null, hardProgress: null, warm: null, warmIndex: 0, ahead: null });
     this.app.patchProgress({ current: plan[index]?.key ?? null });
     this.seek();
     this.showIntro();
@@ -187,6 +195,7 @@ export class LearnController {
   }
 
   private seek() {
+    this.state.set({ ahead: null });
     const u = this.unit();
     if (u) this.app.session.seek(this.song.measures[u.from]);
   }
@@ -296,7 +305,8 @@ export class LearnController {
     return u ? this.plannedTempo(u) : 1;
   }
 
-  play() {
+  /** Отсчёт только по просьбе: клавиша R и кнопки «в начало». at: начать с места, куда пролистали. */
+  play({ at, countIn = false }: { at?: number; countIn?: boolean } = {}) {
     this.stopTimers();
     const st = this.state.get();
     const u = this.unit();
@@ -307,6 +317,8 @@ export class LearnController {
     const tempo = this.plannedTempo(u);
     if (st.warm) mode = st.warm[st.warmIndex].mode;
     else ({ mode, hands } = stepPlay(u, this.currentStep(u)));
+    this.part = at !== undefined && mode !== 'listen' && skipsNotes(this.song, u, hands, at);
+    this.state.set({ ahead: null });
     this.app.hideOverlay();
     this.app.session.start({
       mode,
@@ -315,8 +327,59 @@ export class LearnController {
       from: u.from,
       to: u.to,
       tempo,
-      countIn: mode === 'tempo' ? true : s.countIn,
+      countIn: countIn && s.countIn,
       metronome: s.metronome && mode !== 'listen',
+      startAt: at,
+    });
+  }
+
+  /** Чьё это место: текущего куска, другого открытого (номер в плане) или до него ещё не дошли. */
+  private placeAt(t: number): 'here' | 'ahead' | number {
+    const u = this.unit();
+    const m = measureAt(this.song, t);
+    if (u && m >= u.from && m < u.to) return 'here';
+    const index = this.indexOfChunk(this.app.chunkIndexAt(m));
+    return index <= this.frontier() ? index : 'ahead';
+  }
+
+  private indexOfChunk(chunk: number) {
+    return this.state.get().plan.findIndex((u) => u.kind === 'chunk' && u.chunk === chunk);
+  }
+
+  listensAt(t: number): boolean {
+    const place = this.placeAt(t);
+    if (place === 'ahead') return true;
+    const st = this.state.get();
+    if (place === 'here' && st.warm) return false;
+    return this.currentStep(place === 'here' ? this.unit()! : st.plan[place]) === 'listen';
+  }
+
+  /** Играть с места, куда пролистали. Чужой открытый кусок становится текущим, а закрытый просто слушаем. */
+  private playFrom(t: number) {
+    const place = this.placeAt(t);
+    if (place === 'ahead') {
+      this.listenAhead(t);
+      return;
+    }
+    if (place !== 'here') this.select(place);
+    this.play({ at: t });
+  }
+
+  private listenAhead(at: number) {
+    this.stopTimers();
+    const from = measureAt(this.song, at);
+    this.state.set({ ahead: from });
+    this.app.hideOverlay();
+    this.app.session.start({
+      mode: 'listen',
+      hands: 'both',
+      otherHand: 'computer',
+      from,
+      to: this.song.measures.length - 1,
+      tempo: this.cfg().target,
+      countIn: false,
+      metronome: false,
+      startAt: at,
     });
   }
 
@@ -326,6 +389,11 @@ export class LearnController {
       this.stopTimers();
       session.pause();
       this.app.showPause();
+      return;
+    }
+    const at = session.looking;
+    if (at !== null && !session.isPausedAt(at)) {
+      this.playFrom(at);
       return;
     }
     if (session.state === 'paused') {
@@ -343,12 +411,21 @@ export class LearnController {
     else this.play();
   }
 
+  /** Весь кусок с начала и с отсчётом. Если пролистали к другому открытому куску, то его. */
   restart() {
-    this.play();
+    const at = this.app.session.looking;
+    const place = at === null ? 'here' : this.placeAt(at);
+    if (typeof place === 'number') this.select(place);
+    this.play({ countIn: true });
   }
 
-  chunk(delta: number) {
-    if (delta < 0 && this.backToStart()) return;
+  chunk(delta: number, countIn = false) {
+    const at = this.app.session.looking;
+    if (at !== null && this.placeAt(at) !== 'here') {
+      this.chunkFrom(at, delta);
+      return;
+    }
+    if (delta < 0 && this.backToStart(countIn)) return;
     const st = this.state.get();
     if (st.warm) {
       if (delta > 0) this.endWarmup();
@@ -367,12 +444,21 @@ export class LearnController {
     this.goTo(target);
   }
 
+  /** Пролистали к другому куску: стрелки считают от него. Если он закрыт, «назад» возвращает к своему. */
+  private chunkFrom(at: number, delta: number) {
+    const c = this.app.chunkIndexAt(measureAt(this.song, at));
+    const target = delta < 0 && !this.app.atStartOf(this.app.chunkRange(c)[0]) ? c : c + delta;
+    if (target < 0 || target >= this.app.chunkCount()) return;
+    if (delta < 0 && this.indexOfChunk(target) > this.frontier()) this.goTo(this.state.get().index);
+    else this.openChunk(target);
+  }
+
   /** «Назад» как в плеере: из середины куска сначала на его начало, и только из самого начала на предыдущий кусок. */
-  private backToStart(): boolean {
+  private backToStart(countIn: boolean): boolean {
     const u = this.unit();
     if (!u || this.app.atStartOf(u.from)) return false;
     const s = this.app.session;
-    if (s.running || s.state === 'paused') this.play();
+    if (s.running || s.state === 'paused') this.play({ countIn });
     else {
       this.stopTimers();
       s.stop();
@@ -383,20 +469,22 @@ export class LearnController {
   }
 
   goTo(index: number) {
-    const plan = this.state.get().plan;
-    if (!plan[index]) return;
-    this.stopTimers();
-    this.app.session.stop();
-    this.state.set({ index, hard: null, hardProgress: null, warm: null, warmIndex: 0, last: null });
-    this.app.patchProgress({ current: plan[index].key });
-    this.refreshHard();
+    if (!this.state.get().plan[index]) return;
+    this.select(index);
     this.seek();
     this.showIntro();
   }
 
+  private select(index: number) {
+    this.stopTimers();
+    this.app.session.stop();
+    this.state.set({ index, hard: null, hardProgress: null, warm: null, warmIndex: 0, last: null });
+    this.app.patchProgress({ current: this.state.get().plan[index].key });
+    this.refreshHard();
+  }
+
   openChunk(chunk: number) {
-    const plan = this.state.get().plan;
-    const index = plan.findIndex((u) => u.kind === 'chunk' && u.chunk === chunk);
+    const index = this.indexOfChunk(chunk);
     if (index < 0) return;
     if (index > this.frontier()) {
       this.app.toast('Этот кусок откроется, когда выучите предыдущие');
@@ -420,7 +508,7 @@ export class LearnController {
     const session = this.app.session;
     const next = round2(Math.max(0.3, Math.min(1.5, this.displayTempo() + delta)));
     session.setTempo(next);
-    if (!st.warm && this.currentStep(u) !== 'listen') this.saveUnit(u, { ...this.progressOf(u), tempo: next });
+    if (!st.warm && st.ahead === null && this.currentStep(u) !== 'listen') this.saveUnit(u, { ...this.progressOf(u), tempo: next });
     this.app.toast(`Темп ${formatPct(next)}`);
   }
 
@@ -465,10 +553,15 @@ export class LearnController {
     const u = this.unit();
     if (!u) return;
     const st = this.state.get();
+    if (st.ahead !== null) {
+      this.seek();
+      this.showIntro();
+      return;
+    }
     this.state.set({ last: stats });
-    this.app.recordPass(stats, u.from, u.to);
+    this.app.recordPass(stats, u.from, u.to, this.part);
     this.refreshHard();
-    if (stats && stats.hit + stats.wrong === 0) {
+    if (stats && stats.total > 0 && stats.hit + stats.wrong === 0) {
       this.app.session.seek(this.song.measures[u.from]);
       this.app.showPause('не было ни одного нажатия');
       return;
@@ -477,12 +570,24 @@ export class LearnController {
       this.onWarmPass(stats);
       return;
     }
+    if (this.part) {
+      this.onPart(u, stats);
+      return;
+    }
     const prev = this.progressOf(u);
     const out = evaluatePass(u, prev, stats, this.cfg());
     this.saveUnit(u, out.progress);
     if (out.event === 'learned') this.onLearned(u, stats);
     else if (out.event === 'next-step') this.onNextStep(u, out.progress);
     else this.onRepeat(u, out, stats);
+  }
+
+  /** Сыграли кусок не с начала: в счёт не идёт, дальше весь кусок. */
+  private onPart(u: Unit, stats: PassStats | null) {
+    const acc = stats?.total ? `Точность ${formatPct(stats.accuracy)}. ` : '';
+    this.app.session.seek(this.song.measures[u.from]);
+    this.app.showOverlay({ title: 'Теперь с начала', detail: `${acc}Проход с середины в счёт не идёт`, compact: true });
+    this.later(1500, () => this.play());
   }
 
   private onRepeat(u: Unit, out: PassOutcome, stats: PassStats | null) {
@@ -542,7 +647,7 @@ export class LearnController {
       tone: 'good',
       actions: [
         { label: last ? 'Сыграть ещё' : 'Дальше', key: 'Пробел', primary: true, run: () => (last ? this.play() : this.advance()) },
-        { label: 'Ещё раз', key: 'R', run: () => this.play() },
+        { label: 'Ещё раз', key: 'R', run: () => this.restart() },
       ],
     });
   }

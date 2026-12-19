@@ -66,7 +66,7 @@ function LearnBar({ figures }: { figures: Figures }) {
   const u = app.learn.unit()!;
   const p = app.learn.progressOf(u);
   return (
-    <Bar figures={figures} onChunk={(d) => app.learn.chunk(d)} onTempo={(d) => app.learn.tempo(d)}>
+    <Bar figures={figures} onChunk={(d) => app.learn.chunk(d, true)} onTempo={(d) => app.learn.tempo(d)}>
       {st.warm ? (
         <button className="chip" onClick={() => app.learn.endWarmup()}>
           Пропустить разминку
@@ -104,7 +104,7 @@ function FreeBar({ figures }: { figures: Figures }) {
   const free = useStore(app.free.state);
   const hands = app.availableHands();
   return (
-    <Bar figures={figures} onChunk={(d) => app.free.chunk(d)} onTempo={(d) => app.free.tempo(d)}>
+    <Bar figures={figures} onChunk={(d) => app.free.chunk(d, true)} onTempo={(d) => app.free.tempo(d)}>
       <div className="seg" role="group" aria-label="Как играть">
         {(['listen', 'wait', 'tempo'] as PlayMode[]).map((m) => (
           <button key={m} className={free.mode === m ? 'on' : ''} onClick={() => app.free.setMode(m)} aria-label={MODE_LABEL[m]}>
@@ -128,7 +128,7 @@ function FreeBar({ figures }: { figures: Figures }) {
   );
 }
 
-/** Пока идёт игра: мелкие цифры слева и пауза справа. Паузу ставит и касание нот. */
+/** Пока идёт игра: мелкие цифры слева, «заново» и пауза справа. Паузу ставит и касание нот. */
 function Hud({ figures }: { figures: Figures }) {
   return (
     <div className="phud">
@@ -141,9 +141,14 @@ function Hud({ figures }: { figures: Figures }) {
             </span>
           ))}
       </div>
-      <button onClick={() => app.toggle()} aria-label="Пауза">
-        <Icon name="pause" size={22} />
-      </button>
+      <div className="phud-buttons">
+        <button onClick={() => app.restart()} aria-label="Заново">
+          <Icon name="restart" size={20} />
+        </button>
+        <button onClick={() => app.toggle()} aria-label="Пауза">
+          <Icon name="pause" size={22} />
+        </button>
+      </div>
     </div>
   );
 }
@@ -178,10 +183,11 @@ function Free({ playing }: { playing: boolean }) {
 export function PhonePlayer() {
   const { overlay, playerMode } = useStore(app.ui);
   const { running } = useRunning();
+  const { moving } = useStore(app.look.state);
   // Между повторами панель не мигает: короткое сообщение, и снова ноты.
   const playing = running || !!overlay?.compact;
   return (
-    <div className={`player phone ${playing ? 'playing' : ''}`}>
+    <div className={`player phone ${playing ? 'playing' : ''} ${moving ? 'moving' : ''}`}>
       <Stage />
       {playerMode === 'learn' ? <Learn playing={playing} /> : <Free playing={playing} />}
     </div>

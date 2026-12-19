@@ -197,6 +197,11 @@ export class Renderer {
     return keyAt(this.layout, x, (y - this.hitY) / this.keyH);
   }
 
+  /** Сколько секунд песни в одном пикселе над клавишами. */
+  secondsPerPixel(): number {
+    return (this.opts.lookahead * this.session.clock.tempo) / Math.max(1, this.hitY);
+  }
+
   private displayTime(wall: number) {
     const clock = this.session.clock;
     const target = this.session.viewTime(wall);
@@ -299,7 +304,7 @@ export class Renderer {
 
   private drawRangeShade(t: number, pps: number) {
     const s = this.session;
-    if (s.state === 'idle' || !s.cfg) return;
+    if (s.state === 'idle' || !s.cfg || s.looking !== null) return;
     const { ctx, w, hitY } = this;
     ctx.fillStyle = this.pal.bg;
     ctx.globalAlpha = 0.55;
@@ -330,7 +335,9 @@ export class Renderer {
     const { ctx, hitY, layout, pal, opts } = this;
     const s = this.session;
     const listen = s.cfg?.mode === 'listen';
-    const inPass = s.state !== 'idle' && !!s.cfg;
+    // Листаем: все ноты яркие, а клавиши под линией загораются для обеих рук.
+    const look = s.looking !== null;
+    const inPass = s.state !== 'idle' && !!s.cfg && !look;
     const notes = song.notes;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -342,7 +349,7 @@ export class Renderer {
       const k = layout.byMidi.get(n.midi);
       const computer = inPass ? s.isComputer(n.part) : false;
       const outside = inPass && (n.time < s.passFrom - 1e-6 || n.time >= s.passTo - 1e-6);
-      if (!outside && n.time <= t && end > t && (computer || listen)) this.lit.set(n.midi, n.part);
+      if (!outside && n.time <= t && end > t && (computer || listen || look)) this.lit.set(n.midi, n.part);
       if (!k) continue;
       const y0 = Math.min(hitY, hitY - (n.time - t) * pps);
       const y1 = hitY - (end - t) * pps;

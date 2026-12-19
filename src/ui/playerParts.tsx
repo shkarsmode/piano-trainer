@@ -56,16 +56,17 @@ export function useLearnFigures(): Figures | null {
   const song = app.session.song!;
   const step = app.learn.currentStep(u);
   let unit: Figure;
-  if (st.warm) unit = { label: 'Разминка', value: String(st.warmIndex + 1), unit: `/${st.warm.length}` };
+  if (st.ahead !== null) unit = { label: 'Кусок', value: String(app.chunkIndexAt(hud.measure) + 1), unit: `/${view.boundaries.length}` };
+  else if (st.warm) unit = { label: 'Разминка', value: String(st.warmIndex + 1), unit: `/${st.warm.length}` };
   else if (u.kind === 'chunk') unit = { label: 'Кусок', value: String(u.chunk + 1), unit: `/${view.boundaries.length}` };
   else if (u.kind === 'glue') unit = { label: 'Склейка', value: `${u.chunk + 1}+${u.chunkTo + 1}` };
   else if (u.kind === 'whole') unit = { label: 'Песня', value: 'вся' };
   else unit = { label: 'Трудное', value: `${measureLabel(song, u.from)}-${measureLabel(song, u.to - 1)}` };
   return {
     unit,
-    repeat: st.warm || step === 'listen' ? { label: 'Повтор', value: '-' } : { label: 'Повтор', value: String(app.learn.progressOf(u).streak), unit: ` из ${needFor(u, step, app.learn.cfg())}` },
+    repeat: st.ahead !== null || st.warm || step === 'listen' ? { label: 'Повтор', value: '-' } : { label: 'Повтор', value: String(app.learn.progressOf(u).streak), unit: ` из ${needFor(u, step, app.learn.cfg())}` },
     tempo: { label: 'Темп', value: formatPct(app.learn.displayTempo()) },
-    accuracy: accuracyFigure(hud.live ?? st.last?.accuracy ?? null, threshold),
+    accuracy: accuracyFigure(st.ahead !== null ? null : (hud.live ?? st.last?.accuracy ?? null), threshold),
   };
 }
 

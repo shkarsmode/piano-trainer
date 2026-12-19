@@ -24,6 +24,8 @@ export function ProgressBar({ segments, onSeek, onSelect, selection }: {
   const barRef = useRef<HTMLDivElement>(null);
   const headRef = useRef<HTMLDivElement>(null);
   const [drag, setDrag] = useState<[number, number] | null>(null);
+  /** В учёбе петли нет: там полоску тянут, чтобы быстро пролистать ноты. */
+  const scrub = useRef<{ x: number; moved: boolean } | null>(null);
   const total = song.measures.length - 1;
   const t0 = song.measures[0];
   const span = song.measures[total] - t0 || 1;
@@ -40,11 +42,11 @@ export function ProgressBar({ segments, onSeek, onSelect, selection }: {
     return () => cancelAnimationFrame(raf);
   }, [t0, span]);
 
-  const measureAtX = (clientX: number) => {
+  const timeAtX = (clientX: number) => {
     const r = barRef.current!.getBoundingClientRect();
-    const f = Math.max(0, Math.min(0.99999, (clientX - r.left) / r.width));
-    return measureAt(song, t0 + f * span);
+    return t0 + Math.max(0, Math.min(0.99999, (clientX - r.left) / r.width)) * span;
   };
+  const measureAtX = (clientX: number) => measureAt(song, timeAtX(clientX));
 
   const ranges = chunkRanges(view.boundaries, total);
   // Повторы показываем для одного открытого куска, у склейки и всей песни их нет.
@@ -59,29 +61,46 @@ export function ProgressBar({ segments, onSeek, onSelect, selection }: {
     : [];
 
   return (
-    <div className={`progress ${repeats ? 'lanes' : ''}`} title="Клик: перейти к такту. Протянуть: выбрать петлю">
+    <div className={`progress ${repeats ? 'lanes' : ''}`} title={onSelect ? 'Клик: перейти к такту. Протянуть: выбрать петлю' : 'Клик: открыть кусок. Протянуть: пролистать ноты'}>
       <div
         className="progress-bar"
         ref={barRef}
         onPointerDown={(e) => {
           if (e.button !== 0) return;
           (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+          if (!onSelect) {
+            scrub.current = { x: e.clientX, moved: false };
+            return;
+          }
           const m = measureAtX(e.clientX);
           setDrag([m, m]);
         }}
         onPointerMove={(e) => {
+          const s = scrub.current;
+          if (s && (s.moved || Math.abs(e.clientX - s.x) > 5)) {
+            s.moved = true;
+            app.look.scrub(timeAtX(e.clientX));
+          }
           if (!drag) return;
           const m = measureAtX(e.clientX);
           if (m !== drag[1]) setDrag([drag[0], m]);
         }}
-        onPointerUp={() => {
+        onPointerUp={(e) => {
+          const s = scrub.current;
+          scrub.current = null;
+          if (s?.moved) app.look.release();
+          else if (s) onSeek(measureAtX(e.clientX));
           if (!drag) return;
           const [a, b] = drag;
           setDrag(null);
           if (a === b || !onSelect) onSeek(a);
           else onSelect([Math.min(a, b), Math.max(a, b) + 1]);
         }}
-        onPointerCancel={() => setDrag(null)}
+        onPointerCancel={() => {
+          if (scrub.current?.moved) app.look.release();
+          scrub.current = null;
+          setDrag(null);
+        }}
       >
         {ranges.map(([a, b], i) => {
           const st = segments?.[i];

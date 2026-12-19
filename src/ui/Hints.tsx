@@ -22,6 +22,9 @@ export function Hints() {
         <kbd>→</kbd> куски
       </span>
       <span>
+        <kbd>Колесо</kbd> листать
+      </span>
+      <span>
         <kbd>+</kbd>
         <kbd>−</kbd> темп
       </span>

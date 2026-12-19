@@ -303,7 +303,7 @@ function SettingsPanel() {
         <Row name="Метроном">
           <Switch label="Метроном" on={s.metronome} onChange={(v) => set({ metronome: v })} />
         </Row>
-        <Row name="Отсчёт перед началом">
+        <Row name="Отсчёт" hint={compact ? 'Только у кнопок «заново» и «в начало куска»' : 'Только по клавише R. Пробел играет сразу'}>
           <Switch label="Отсчёт" on={s.countIn} onChange={(v) => set({ countIn: v })} />
         </Row>
         <Row name="Управление с пианино" hint="A0 заново, A♯0 пауза, B0 дальше, если эти клавиши не нужны в песне">

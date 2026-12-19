@@ -98,6 +98,12 @@ export function stepPlay(unit: Unit, step: StepKind): { mode: PlayMode; hands: H
   }
 }
 
+/** Если начать кусок с места at, пропадёт ли хоть одна нота из тех, что надо сыграть. */
+export function skipsNotes(song: Song, unit: Unit, hands: HandSel, at: number): boolean {
+  const start = song.measures[unit.from];
+  return song.notes.some((n) => n.time >= start - 1e-6 && n.time < at - 1e-6 && (hands === 'both' ? n.part !== 'bg' : n.part === hands));
+}
+
 export function stepLabel(unit: Unit, step: StepKind): string {
   switch (step) {
     case 'listen':
